@@ -10,10 +10,6 @@ function requireWorkerCompleted(worker, label) {
   return worker;
 }
 
-function sqlEsc(value) {
-  return String(value).replaceAll("'", "''");
-}
-
 async function observerJson(psql, sql) {
   const result = await psql.query(sql);
   if (result.exitCode !== 0) throw new Error(`Observer query failed: ${result.error ?? result.stderr}`);
@@ -41,74 +37,243 @@ async function ledgerSnapshot(psql, ids) {
   return entries;
 }
 
-async function groupCounts(psql, ids) {
-  return observerJson(psql, `
-    SELECT json_build_object(
-      'settlements',(SELECT count(*) FROM public.settlements WHERE group_id='${ids.group}'),
-      'settlement_allocations',(SELECT count(*) FROM public.settlement_allocations WHERE group_id='${ids.group}'),
-      'ledger',(SELECT count(*) FROM public.ledger_entries WHERE group_id='${ids.group}'),
-      'notifications',(SELECT count(*) FROM public.notifications WHERE group_id='${ids.group}')
-    )::text
-  `);
+function parsePgIntArray(text) {
+  const trimmed = String(text ?? '').trim();
+  if (!trimmed || trimmed === '{}') return [];
+  const match = trimmed.match(/^\{([0-9,\s]+)\}$/);
+  if (!match) return null;
+  return match[1]
+    .split(',')
+    .map((part) => Number(part.trim()))
+    .filter((num) => Number.isInteger(num) && num > 0);
 }
 
-export async function runA({ psql, fixtures, barriers, runId, evidence }) {
+function lastOutputLine(stdout) {
+  const lines = String(stdout ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines.at(-1) ?? '';
+}
+
+async function cleanupBarrierAndProcesses(
+  barriers,
+  psql,
+  fixtureId,
+  promises,
+  applicationNames,
+  { trySucceeded = false } = {},
+) {
+  let releaseError = null;
+  const terminationFailures = [];
+  try {
+    await barriers.release(fixtureId);
+  } catch (error) {
+    releaseError = error instanceof Error ? error : new Error(String(error));
+  }
+  if (releaseError) {
+    for (const name of applicationNames) {
+      try {
+        const cleanup = await psql.terminateTimedOutBackend(name);
+        if (!cleanup?.cancellationVerified) {
+          terminationFailures.push(`${name}: backend termination not verified`);
+        }
+      } catch (error) {
+        terminationFailures.push(
+          `${name}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  }
+  await Promise.allSettled(promises.filter(Boolean));
+  if (trySucceeded) {
+    if (releaseError) throw releaseError;
+    if (terminationFailures.length > 0) {
+      throw new Error(`Barrier cleanup verification failed: ${terminationFailures.join('; ')}`);
+    }
+  }
+}
+
+async function assertBarrierDidNotTimeOut(barriers, fixtureId, label) {
+  const gateText = await barriers.getGate(fixtureId);
+  if (!gateText) throw new Error(`${label}: barrier row missing after completion`);
+  const [, , timedOut] = gateText.split('|');
+  if (timedOut === 'true') {
+    throw new Error(`${label}: gate/lock holder timed out inside database`);
+  }
+}
+
+async function waitForExactAdvisoryBlocker(barriers, waiterName, holderName, groupId, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const exact = await barriers.validateExactAdvisoryBlocker(waiterName, holderName, groupId);
+    if (exact?.valid) return exact;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return null;
+}
+
+async function waitForExactIdempotencyBlock(barriers, w1Name, w2Name, w1Pid, groupId, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ev = await barriers.exactInFlightIdempotencyEvidence(w1Name, w2Name, groupId);
+    const w1XactId = Array.isArray(ev?.w1_xact_lock) && ev.w1_xact_lock.length === 1
+      ? ev.w1_xact_lock[0].transactionid
+      : null;
+    const w2 = ev?.w2;
+    const w2HasClaimTableLock = Array.isArray(ev?.w2_claim_table_lock)
+      && ev.w2_claim_table_lock.some((row) => row.mode === 'RowExclusiveLock');
+    const w2WaitsOnW1Xact = Boolean(w1XactId)
+      && Array.isArray(ev?.w2_waiting_xact_lock)
+      && ev.w2_waiting_xact_lock.some((row) => row.granted === false && row.transactionid === w1XactId);
+    const w2HasNoAdvisoryLock = !ev?.w2_advisory_lock || ev.w2_advisory_lock.length === 0;
+    if (
+      w1XactId
+      && w2?.wait_event_type === 'Lock'
+      && w2?.wait_event === 'transactionid'
+      && Array.isArray(w2?.blockers)
+      && w2.blockers.length === 1
+      && w2.blockers[0] === w1Pid
+      && w2HasClaimTableLock
+      && w2WaitsOnW1Xact
+      && w2HasNoAdvisoryLock
+    ) {
+      return ev;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return null;
+}
+
+export async function runA({ psql, fixtures, barriers, runId }) {
   const name = `P57-A-${runId}`;
   const ids = await fixtures.createBase({ name, rideDebtPaise: 10000 });
   const key = `p57-A-${runId}`;
   await barriers.arm(key, 'a-idempotency-claim', ids.group);
 
   const holderName = `p57-${runId}-A-HOLDER`;
-  const holderPromise = barriers.startProductionLockHolder(key, holderName, ids.group);
-
   const w1Name = `p57-${runId}-A-W1`;
   const w2Name = `p57-${runId}-A-W2`;
-  const w1Promise = fixtures.reportPayment({ ids, amountPaise: 6000, key, applicationName: w1Name });
-  // Scenario A proves transaction/row contention at private.idempotency_claims,
-  // while the external holder preserves the production advisory-lock prerequisite.
-  const w2Promise = fixtures.reportPayment({ ids, amountPaise: 6000, key, applicationName: w2Name });
+  let holderPromise;
+  let w1Promise;
+  let w2Promise;
+  let w1ClaimLock;
+  let w2Activity;
+  let inFlightIdempotency;
+  let exactLocks;
+  let trySucceeded = false;
 
-  const w2Activity = await waitForBlockingPid(barriers, w2Name, 30_000);
-  const exactLocks = await barriers.exactAdvisoryEvidence([holderName, w1Name, w2Name], ids.group);
-  const w1Backend = await barriers.waitForWorkerApplication(w1Name, 100);
-  const w2Backend = await barriers.waitForWorkerApplication(w2Name, 100);
-  if (!w1Backend || !w2Backend) throw new Error('A worker backend PID evidence missing');
-  const w1Pid = Number(w1Backend.split('|')[0]);
-  const w2Pid = Number(w2Backend.split('|')[0]);
-  if (!Number.isInteger(w1Pid) || !Number.isInteger(w2Pid)) throw new Error('A worker PID evidence ambiguous');
-  const blockerText = w2Backend.split('|').slice(3).join('|');
-  let w2Blockers;
   try {
-    w2Blockers = JSON.parse(blockerText.replace(/^\[/, '['));
-  } catch {
-    w2Blockers = [];
+    holderPromise = barriers.startProductionLockHolder(key, holderName, ids.group);
+    await barrierWaitForAdvisoryHolder(barriers, holderName, ids.group);
+
+    w1Promise = fixtures.reportPayment({ ids, amountPaise: 6000, key, applicationName: w1Name });
+    // Scenario A proves Lock 1 (private.idempotency_claims) happens before Lock 2 (acquire_group_lock),
+    // and that W2 blocks on W1's transactionid without reaching the group advisory lock.
+    w1ClaimLock = await barriers.waitForIdempotencyClaimAndGroupWait(
+      w1Name,
+      holderName,
+      ids.group,
+      30_000,
+    );
+    if (!w1ClaimLock?.valid) {
+      throw new Error('A: W1 did not hold idempotency claim transaction lock while stalled on group advisory lock');
+    }
+    const w1Pid = w1ClaimLock.lock.waiter.pid;
+    if (!Number.isInteger(w1Pid) || w1Pid <= 0) {
+      throw new Error('A: W1 backend PID missing from advisory lock evidence');
+    }
+
+    w2Promise = fixtures.reportPayment({ ids, amountPaise: 6000, key, applicationName: w2Name });
+    w2Activity = await waitForBlockingPid(barriers, w2Name, 30_000);
+    if (!w2Activity || !/^[0-9]+\|/.test(w2Activity)) {
+      throw new Error('A W2 activity evidence missing');
+    }
+    inFlightIdempotency = await waitForExactIdempotencyBlock(barriers, w1Name, w2Name, w1Pid, ids.group, 30_000);
+    if (!inFlightIdempotency) {
+      throw new Error('A: W2 was not proven blocked on W1 transactionid at private.idempotency_claims');
+    }
+
+    const w2Backend = await barriers.waitForWorkerApplication(w2Name, 1000);
+    if (!w2Backend) throw new Error('A W2 backend activity missing');
+    const w2Blockers = parsePgIntArray(w2Backend.split('|').slice(3).join('|'));
+    if (!Array.isArray(w2Blockers) || w2Blockers.length !== 1 || w2Blockers[0] !== w1Pid) {
+      throw new Error('A W2 is not blocked exactly by W1');
+    }
+    if (!String(w2Backend).includes('|Lock|transactionid|')) {
+      throw new Error('A W2 is not blocked on a Lock/transactionid wait event');
+    }
+    w2Activity = w2Backend;
+
+    const exactLocksRaw = await barriers.exactAdvisoryEvidence([holderName, w1Name, w2Name], ids.group);
+    try {
+      exactLocks = exactLocksRaw ? JSON.parse(exactLocksRaw) : null;
+    } catch {
+      exactLocks = null;
+    }
+    if (!Array.isArray(exactLocks)) {
+      throw new Error('A exact advisory lock evidence missing');
+    }
+    const holderLock = exactLocks.find((row) => row.application_name === holderName && row.granted === true);
+    const w1WaitingLock = exactLocks.find(
+      (row) => row.application_name === w1Name && row.granted === false && row.wait_event === 'advisory',
+    );
+    const w2Advisory = exactLocks.find((row) => row.application_name === w2Name);
+    if (
+      !holderLock
+      || !w1WaitingLock
+      || w2Advisory
+      || !Array.isArray(w1WaitingLock.blockers)
+      || w1WaitingLock.blockers.length !== 1
+      || w1WaitingLock.blockers[0] !== holderLock.pid
+    ) {
+      throw new Error('A advisory lock evidence does not prove W1 waits on holder while W2 stalls earlier at idempotency');
+    }
+
+    await barriers.release(key);
+    trySucceeded = true;
+  } finally {
+    await cleanupBarrierAndProcesses(
+      barriers,
+      psql,
+      key,
+      [w1Promise, w2Promise, holderPromise],
+      [w1Name, w2Name, holderName],
+      { trySucceeded },
+    );
   }
-  if (w2Blockers.length !== 1 || w2Blockers[0] !== w1Pid) {
-    throw new Error('A W2 is not blocked exactly by W1');
-  }
-  const idempotencyEvidence = await barriers.exactIdempotencyClaimEvidence(
-    w2Name,
-    'rpc_report_payment',
-    key,
-    ids.payerUser,
-  );
-  if (!idempotencyEvidence?.claim || idempotencyEvidence.claim.key !== key) {
-    throw new Error('A idempotency claim identity is missing');
-  }
-  if (!String(w2Activity).includes('transactionid')) {
-    throw new Error('A W2 is not blocked by an idempotency transaction');
-  }
-  await barriers.release(key);
 
   const [w1, w2, holder] = await Promise.all([w1Promise, w2Promise, holderPromise]);
+  await assertBarrierDidNotTimeOut(barriers, key, 'A holder');
   requireWorkerCompleted(w1, 'A W1');
   requireWorkerCompleted(w2, 'A W2');
   requireWorkerCompleted(holder, 'A holder');
   requireEqual(w1.exitCode, 0, 'A W1 exit');
   requireEqual(w2.exitCode, 0, 'A W2 exit');
   requireEqual(holder.exitCode, 0, 'A holder exit');
-  if (!w2Activity || !/^[0-9]+\|/.test(w2Activity)) throw new Error('A W2 activity evidence missing');
-  if (!String(w2Activity).includes('transactionid')) throw new Error('A W2 was not waiting on transaction ID');
+
+  let w1Payload;
+  let w2Payload;
+  try {
+    w1Payload = JSON.parse(lastOutputLine(w1.stdout));
+    w2Payload = JSON.parse(lastOutputLine(w2.stdout));
+  } catch {
+    throw new Error('A: worker JSON result payload missing or unparseable');
+  }
+  if (!w1Payload?.settlement_id || w1Payload.settlement_id !== w2Payload?.settlement_id) {
+    throw new Error('A: duplicate idempotent report workers did not return identical settlement_id');
+  }
+
+  const committedClaim = await barriers.exactCommittedIdempotencyClaim('rpc_report_payment', key, ids.payerUser);
+  if (
+    !committedClaim
+    || committedClaim.status !== 'COMMITTED'
+    || committedClaim.result_status !== 'PENDING'
+    || committedClaim.result_ref !== w1Payload.settlement_id
+    || committedClaim.result_payload?.settlement_id !== w1Payload.settlement_id
+  ) {
+    throw new Error('A: committed private.idempotency_claims record missing or mismatched');
+  }
 
   const state = await observerJson(psql, `
     SELECT json_build_object(
@@ -119,17 +284,27 @@ export async function runA({ psql, fixtures, barriers, runId, evidence }) {
     )::text
   `);
   requireCount(state.settlements?.length ?? 0, 1, 'A settlement count');
+  requireEqual(state.settlements[0].id, w1Payload.settlement_id, 'A settlement ID matches idempotent response');
   requireCount(state.allocations?.length ?? 0, 1, 'A allocation count');
   requireCount(state.notifications?.length ?? 0, 1, 'A notification count');
   const ledger = await ledgerSnapshot(psql, ids);
   const balances = deriveBalances(ledger, [ids.payerMember, ids.recipientMember]);
   requireEqual(balances.sum, '0', 'A ledger zero-sum');
 
+  const idempotencyEvidence = {
+    inFlight: inFlightIdempotency,
+    claim: committedClaim,
+    replaySettlementId: w2Payload.settlement_id,
+  };
+  const lockEvidence = { w2Activity, w1ClaimLock, idempotencyEvidence, exactLocks };
+  await psql.recordWorkerLockEvidence(w1Name, w1ClaimLock);
+  await psql.recordWorkerLockEvidence(w2Name, lockEvidence);
+
   return {
     status: 'PASS',
     ids,
     workers: { w1, w2, holder },
-    lockEvidence: { w2Activity, exactLocks },
+    lockEvidence,
   };
 }
 
@@ -140,7 +315,7 @@ async function barrierWaitForAdvisoryHolder(barriers, applicationName, groupId) 
     if (evidence && evidence !== 'null') {
       try {
         const rows = JSON.parse(evidence);
-        if (rows.some((row) => row.granted === true)) return evidence;
+        if (Array.isArray(rows) && rows.some((row) => row.granted === true)) return evidence;
       } catch {}
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -154,7 +329,8 @@ async function waitForBlockingPid(barriers, applicationName, timeoutMs) {
     const activity = await barriers.waitForWorkerApplication(applicationName, 100);
     if (activity) {
       const blockerText = activity.split('|').slice(3).join('|');
-      if (!blockerText.includes('[]')) return activity;
+      const blockers = parsePgIntArray(blockerText);
+      if (Array.isArray(blockers) && blockers.length > 0) return activity;
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -169,45 +345,69 @@ export async function runB({ psql, fixtures, barriers, runId }) {
       ids, amountPaise: 10000, key: `p57-B-${order}-report-${runId}`,
       applicationName: `p57-${runId}-B-${order}-report`,
     });
+    requireWorkerCompleted(report, `B ${order} report`);
     requireEqual(report.exitCode, 0, `B ${order} report`);
     const settlementId = await fixtures.getSettlementId(ids);
     requireEqual(settlementId.length, 36, `B ${order} settlement id`);
 
     const fixtureId = `p57-B-${order}-${runId}`;
-    await barriers.arm(fixtureId, 'settlement_update', settlementId);
+    const gateKey = await barriers.arm(fixtureId, 'settlement_update', settlementId);
     const confirmName = `p57-${runId}-B-${order}-confirm`;
     const cancelName = `p57-${runId}-B-${order}-cancel`;
     const gateName = `p57-${runId}-B-${order}-GATE`;
-    const gateHolderPromise = barriers.startGateHolder(fixtureId, gateName);
-    const winnerPromise = order === 'confirm-first'
-      ? fixtures.confirmPayment({
-          ids, settlementId, key: `p57-B-confirm-${order}-${runId}`,
-          applicationName: confirmName,
-        })
-      : fixtures.cancelRide({
-          ids, key: `p57-B-cancel-${order}-${runId}`,
-          applicationName: cancelName,
-        });
     const winnerName = order === 'confirm-first' ? confirmName : cancelName;
-    if (!(await barriers.waitUntilReached(fixtureId, winnerName, gateName))) {
-      throw new Error(`B ${order}: test gate did not prove exact winner/holder relationship`);
-    }
-    const loserPromise = order === 'confirm-first'
-      ? fixtures.cancelRide({
-          ids, key: `p57-B-cancel-${order}-${runId}`,
-          applicationName: cancelName,
-        })
-      : fixtures.confirmPayment({
-          ids, settlementId, key: `p57-B-confirm-${order}-${runId}`,
-          applicationName: confirmName,
-        });
     const loserName = order === 'confirm-first' ? cancelName : confirmName;
-    const loserActivity = await waitForBlockingPid(barriers, loserName, 30_000);
-    const exactLocks = await barriers.validateExactAdvisoryBlocker(loserName, winnerName, ids.group);
-    if (!exactLocks?.valid) {
-      throw new Error(`B ${order}: exact production advisory-lock blocker evidence missing`);
+
+    let gateHolderPromise;
+    let winnerPromise;
+    let loserPromise;
+    let loserActivity;
+    let exactLocks;
+    let trySucceeded = false;
+    try {
+      gateHolderPromise = barriers.startGateHolder(fixtureId, gateName);
+      if (!(await barriers.waitForGateHolder(fixtureId, gateName, gateKey))) {
+        throw new Error(`B ${order}: test gate holder did not acquire gate lock before winner start`);
+      }
+      winnerPromise = order === 'confirm-first'
+        ? fixtures.confirmPayment({
+            ids, settlementId, key: `p57-B-confirm-${order}-${runId}`,
+            applicationName: confirmName,
+          })
+        : fixtures.cancelRide({
+            ids, key: `p57-B-cancel-${order}-${runId}`,
+            applicationName: cancelName,
+          });
+      if (!(await barriers.waitUntilReached(fixtureId, winnerName, gateName))) {
+        throw new Error(`B ${order}: test gate did not prove exact winner/holder relationship`);
+      }
+      loserPromise = order === 'confirm-first'
+        ? fixtures.cancelRide({
+            ids, key: `p57-B-cancel-${order}-${runId}`,
+            applicationName: cancelName,
+          })
+        : fixtures.confirmPayment({
+            ids, settlementId, key: `p57-B-confirm-${order}-${runId}`,
+            applicationName: confirmName,
+          });
+      loserActivity = await waitForBlockingPid(barriers, loserName, 30_000);
+      exactLocks = await waitForExactAdvisoryBlocker(barriers, loserName, winnerName, ids.group, 30_000);
+      if (!exactLocks?.valid) {
+        throw new Error(`B ${order}: exact production advisory-lock blocker evidence missing`);
+      }
+      await barriers.release(fixtureId);
+      trySucceeded = true;
+    } finally {
+      await cleanupBarrierAndProcesses(
+        barriers,
+        psql,
+        fixtureId,
+        [winnerPromise, loserPromise, gateHolderPromise],
+        [winnerName, loserName, gateName],
+        { trySucceeded },
+      );
     }
-    await barriers.release(fixtureId);
+
     let confirmResult;
     let cancelResult;
     let gateHolder;
@@ -216,9 +416,12 @@ export async function runB({ psql, fixtures, barriers, runId }) {
     } else {
       [confirmResult, cancelResult, gateHolder] = await Promise.all([loserPromise, winnerPromise, gateHolderPromise]);
     }
-    if (gateHolder.exitCode !== 0) throw new Error(`B ${order}: test gate holder did not complete cleanly`);
+    await assertBarrierDidNotTimeOut(barriers, fixtureId, `B ${order} gate`);
+    requireWorkerCompleted(gateHolder, `B ${order} gate holder`);
+    requireEqual(gateHolder.exitCode, 0, `B ${order} gate holder exit`);
     requireWorkerCompleted(confirmResult, `B ${order} confirm`);
     requireWorkerCompleted(cancelResult, `B ${order} cancel`);
+    await psql.recordWorkerLockEvidence(loserName, { loserActivity, exactLocks });
 
     const state = await observerJson(psql, `
       SELECT json_build_object(
@@ -234,6 +437,8 @@ export async function runB({ psql, fixtures, barriers, runId }) {
       requireEqual(cancelResult.exitCode, 0, 'B confirm-first cancellation');
       requireEqual(state.ride.status, 'CANCELLED', 'B confirm-first ride');
       requireEqual(state.settlement.status, 'CONFIRMED', 'B confirm-first settlement');
+      requireCount(state.allocations?.length ?? 0, 1, 'B confirm-first allocations');
+      requireEqual(state.allocations[0].allocation_state, 'CONFIRMED', 'B confirm-first allocation state');
       requireCount(state.ledger.length, 3, 'B confirm-first ledger');
       requireCount(state.notifications.length, 2, 'B confirm-first notifications');
       requireCount(state.ledger.filter((entry) => entry.type === 'RIDE_REVERSAL').length, 1, 'B confirm-first reversal');
@@ -244,6 +449,8 @@ export async function runB({ psql, fixtures, barriers, runId }) {
       requireEqual(confirmResult.sqlState, 'P0409', 'B cancel-first confirmation SQLSTATE');
       requireEqual(state.ride.status, 'CANCELLED', 'B cancel-first ride');
       requireEqual(state.settlement.status, 'REJECTED', 'B cancel-first settlement');
+      requireCount(state.allocations?.length ?? 0, 1, 'B cancel-first allocations');
+      requireEqual(state.allocations[0].allocation_state, 'RELEASED', 'B cancel-first allocation state');
       requireCount(state.ledger.length, 2, 'B cancel-first ledger');
       requireCount(state.notifications.length, 2, 'B cancel-first notifications');
       requireCount(state.ledger.filter((entry) => entry.type === 'RIDE_REVERSAL').length, 1, 'B cancel-first reversal');
@@ -258,35 +465,67 @@ export async function runB({ psql, fixtures, barriers, runId }) {
       state,
     };
   }
-  return { status: 'PASS', ...results };
+  return {
+    status: 'PASS',
+    ...results,
+    lockEvidence: {
+      'confirm-first': results['confirm-first'].lockEvidence,
+      'cancel-first': results['cancel-first'].lockEvidence,
+    },
+  };
 }
 
 export async function runC({ psql, fixtures, barriers, runId }) {
   const ids = await fixtures.createBase({ name: `P57-C-${runId}`, rideDebtPaise: 10000 });
   const fixtureId = `p57-C-${runId}`;
-  await barriers.arm(fixtureId, 'settlement_insert', ids.group);
+  const gateKey = await barriers.arm(fixtureId, 'settlement_insert', ids.group);
   const gateName = `p57-${runId}-C-GATE`;
-  const gateHolderPromise = barriers.startGateHolder(fixtureId, gateName);
-
   const w1Name = `p57-${runId}-C-W1`;
   const w2Name = `p57-${runId}-C-W2`;
-  const w1Promise = fixtures.reportPayment({
-    ids, amountPaise: 6000, key: `p57-C-key-1-${runId}`, applicationName: w1Name,
-  });
-  if (!(await barriers.waitUntilReached(fixtureId, w1Name, gateName))) {
-    throw new Error('C: test gate did not prove exact W1/holder relationship');
+
+  let gateHolderPromise;
+  let w1Promise;
+  let w2Promise;
+  let w2Activity;
+  let exactLocks;
+  let trySucceeded = false;
+  try {
+    gateHolderPromise = barriers.startGateHolder(fixtureId, gateName);
+    if (!(await barriers.waitForGateHolder(fixtureId, gateName, gateKey))) {
+      throw new Error('C: test gate holder did not acquire gate lock before W1 start');
+    }
+    w1Promise = fixtures.reportPayment({
+      ids, amountPaise: 6000, key: `p57-C-key-1-${runId}`, applicationName: w1Name,
+    });
+    if (!(await barriers.waitUntilReached(fixtureId, w1Name, gateName))) {
+      throw new Error('C: test gate did not prove exact W1/holder relationship');
+    }
+    w2Promise = fixtures.reportPayment({
+      ids, amountPaise: 6000, key: `p57-C-key-2-${runId}`, applicationName: w2Name,
+    });
+    w2Activity = await waitForBlockingPid(barriers, w2Name, 30_000);
+    exactLocks = await waitForExactAdvisoryBlocker(barriers, w2Name, w1Name, ids.group, 30_000);
+    if (!exactLocks?.valid) throw new Error('C: exact production advisory-lock blocker evidence missing');
+    await barriers.release(fixtureId);
+    trySucceeded = true;
+  } finally {
+    await cleanupBarrierAndProcesses(
+      barriers,
+      psql,
+      fixtureId,
+      [w1Promise, w2Promise, gateHolderPromise],
+      [w1Name, w2Name, gateName],
+      { trySucceeded },
+    );
   }
-  const w2Promise = fixtures.reportPayment({
-    ids, amountPaise: 6000, key: `p57-C-key-2-${runId}`, applicationName: w2Name,
-  });
-  const w2Activity = await waitForBlockingPid(barriers, w2Name, 30_000);
-  const exactLocks = await barriers.validateExactAdvisoryBlocker(w2Name, w1Name, ids.group);
-  if (!exactLocks?.valid) throw new Error('C: exact production advisory-lock blocker evidence missing');
-  await barriers.release(fixtureId);
+
   const [w1, w2, gateHolder] = await Promise.all([w1Promise, w2Promise, gateHolderPromise]);
-  if (gateHolder.exitCode !== 0) throw new Error('C: test gate holder did not complete cleanly');
+  await assertBarrierDidNotTimeOut(barriers, fixtureId, 'C gate');
+  requireWorkerCompleted(gateHolder, 'C gate holder');
+  requireEqual(gateHolder.exitCode, 0, 'C gate holder exit');
   requireWorkerCompleted(w1, 'C W1');
   requireWorkerCompleted(w2, 'C W2');
+  await psql.recordWorkerLockEvidence(w2Name, { w2Activity, exactLocks });
 
   const workers = [w1, w2];
   requireCount(workers.filter((worker) => worker.exitCode === 0).length, 1, 'C success count');
@@ -316,6 +555,7 @@ async function reportAndSettle(psql, fixtures, ids, runId, scenarioName) {
     key: `${scenarioName}-report-${runId}`,
     applicationName: `p57-${runId}-${scenarioName}-report`,
   });
+  requireWorkerCompleted(report, `${scenarioName} report`);
   requireEqual(report.exitCode, 0, `${scenarioName} report`);
   return fixtures.getSettlementId(ids);
 }
@@ -324,32 +564,58 @@ export async function runD({ psql, fixtures, barriers, runId }) {
   const ids = await fixtures.createBase({ name: `P57-D-${runId}`, rideDebtPaise: 10000 });
   const settlementId = await reportAndSettle(psql, fixtures, ids, runId, 'D');
   const fixtureId = `p57-D-${runId}`;
-  await barriers.arm(fixtureId, 'settlement_update', settlementId);
+  const gateKey = await barriers.arm(fixtureId, 'settlement_update', settlementId);
   const gateName = `p57-${runId}-D-GATE`;
-  const gateHolderPromise = barriers.startGateHolder(fixtureId, gateName);
-
   const w1Name = `p57-${runId}-D-W1`;
   const w2Name = `p57-${runId}-D-W2`;
-  const w1Promise = fixtures.confirmPayment({
-    ids, settlementId, key: `p57-D-confirm-1-${runId}`, applicationName: w1Name,
-  });
-  if (!(await barriers.waitUntilReached(fixtureId, w1Name, gateName))) {
-    throw new Error('D: test gate did not prove exact W1/holder relationship');
+
+  let gateHolderPromise;
+  let w1Promise;
+  let w2Promise;
+  let w2Activity;
+  let exactLocks;
+  let trySucceeded = false;
+  try {
+    gateHolderPromise = barriers.startGateHolder(fixtureId, gateName);
+    if (!(await barriers.waitForGateHolder(fixtureId, gateName, gateKey))) {
+      throw new Error('D: test gate holder did not acquire gate lock before W1 start');
+    }
+    w1Promise = fixtures.confirmPayment({
+      ids, settlementId, key: `p57-D-confirm-1-${runId}`, applicationName: w1Name,
+    });
+    if (!(await barriers.waitUntilReached(fixtureId, w1Name, gateName))) {
+      throw new Error('D: test gate did not prove exact W1/holder relationship');
+    }
+    w2Promise = fixtures.confirmPayment({
+      ids, settlementId, key: `p57-D-confirm-2-${runId}`, applicationName: w2Name,
+    });
+    w2Activity = await waitForBlockingPid(barriers, w2Name, 30_000);
+    exactLocks = await waitForExactAdvisoryBlocker(barriers, w2Name, w1Name, ids.group, 30_000);
+    if (!exactLocks?.valid) throw new Error('D: exact production advisory-lock blocker evidence missing');
+    await barriers.release(fixtureId);
+    trySucceeded = true;
+  } finally {
+    await cleanupBarrierAndProcesses(
+      barriers,
+      psql,
+      fixtureId,
+      [w1Promise, w2Promise, gateHolderPromise],
+      [w1Name, w2Name, gateName],
+      { trySucceeded },
+    );
   }
-  const w2Promise = fixtures.confirmPayment({
-    ids, settlementId, key: `p57-D-confirm-2-${runId}`, applicationName: w2Name,
-  });
-  const w2Activity = await waitForBlockingPid(barriers, w2Name, 30_000);
-  const exactLocks = await barriers.validateExactAdvisoryBlocker(w2Name, w1Name, ids.group);
-  if (!exactLocks?.valid) throw new Error('D: exact production advisory-lock blocker evidence missing');
-  await barriers.release(fixtureId);
+
   const [w1, w2, gateHolder] = await Promise.all([w1Promise, w2Promise, gateHolderPromise]);
-  if (gateHolder.exitCode !== 0) throw new Error('D: test gate holder did not complete cleanly');
+  await assertBarrierDidNotTimeOut(barriers, fixtureId, 'D gate');
+  requireWorkerCompleted(gateHolder, 'D gate holder');
+  requireEqual(gateHolder.exitCode, 0, 'D gate holder exit');
   requireWorkerCompleted(w1, 'D W1');
   requireWorkerCompleted(w2, 'D W2');
+  await psql.recordWorkerLockEvidence(w2Name, { w2Activity, exactLocks });
 
   requireCount([w1, w2].filter((worker) => worker.exitCode === 0).length, 1, 'D success count');
   const loser = w1.exitCode === 0 ? w2 : w1;
+  requireEqual(loser.exitCode, 1, 'D loser exit');
   requireEqual(loser.sqlState, 'P0409', 'D loser SQLSTATE');
   requireCount([w1, w2].filter((worker) => worker.sqlState === 'P0409').length, 1, 'D P0409 count');
 
@@ -375,35 +641,57 @@ export async function runE({ psql, fixtures, barriers, runId }) {
     const ids = await fixtures.createBase({ name: `P57-E-${winner}-${runId}`, rideDebtPaise: 10000 });
     const settlementId = await reportAndSettle(psql, fixtures, ids, runId, `E-${winner}`);
     const fixtureId = `p57-E-${winner}-${runId}`;
-    await barriers.arm(fixtureId, 'settlement_update', settlementId);
+    const gateKey = await barriers.arm(fixtureId, 'settlement_update', settlementId);
     const gateName = `p57-${runId}-E-${winner}-GATE`;
-    const gateHolderPromise = barriers.startGateHolder(fixtureId, gateName);
-
     const confirmName = `p57-${runId}-E-${winner}-confirm`;
     const rejectName = `p57-${runId}-E-${winner}-reject`;
-    const winnerPromise = winner === 'confirm'
-      ? fixtures.confirmPayment({
-          ids, settlementId, key: `p57-E-confirm-${winner}-${runId}`, applicationName: confirmName,
-        })
-      : fixtures.rejectPayment({
-          ids, settlementId, key: `p57-E-reject-${winner}-${runId}`, applicationName: rejectName,
-        });
     const winnerName = winner === 'confirm' ? confirmName : rejectName;
-    if (!(await barriers.waitUntilReached(fixtureId, winnerName, gateName))) {
-      throw new Error(`E ${winner}: test gate did not prove exact winner/holder relationship`);
-    }
     const loserName = winner === 'confirm' ? rejectName : confirmName;
-    const loserPromise = winner === 'confirm'
-      ? fixtures.rejectPayment({
-          ids, settlementId, key: `p57-E-reject-${winner}-${runId}`, applicationName: rejectName,
-        })
-      : fixtures.confirmPayment({
-          ids, settlementId, key: `p57-E-confirm-${winner}-${runId}`, applicationName: confirmName,
-        });
-    const loserActivity = await waitForBlockingPid(barriers, loserName, 30_000);
-    const exactLocks = await barriers.validateExactAdvisoryBlocker(loserName, winnerName, ids.group);
-    if (!exactLocks?.valid) throw new Error(`E ${winner}: exact production advisory-lock blocker evidence missing`);
-    await barriers.release(fixtureId);
+
+    let gateHolderPromise;
+    let winnerPromise;
+    let loserPromise;
+    let loserActivity;
+    let exactLocks;
+    let trySucceeded = false;
+    try {
+      gateHolderPromise = barriers.startGateHolder(fixtureId, gateName);
+      if (!(await barriers.waitForGateHolder(fixtureId, gateName, gateKey))) {
+        throw new Error(`E ${winner}: test gate holder did not acquire gate lock before winner start`);
+      }
+      winnerPromise = winner === 'confirm'
+        ? fixtures.confirmPayment({
+            ids, settlementId, key: `p57-E-confirm-${winner}-${runId}`, applicationName: confirmName,
+          })
+        : fixtures.rejectPayment({
+            ids, settlementId, key: `p57-E-reject-${winner}-${runId}`, applicationName: rejectName,
+          });
+      if (!(await barriers.waitUntilReached(fixtureId, winnerName, gateName))) {
+        throw new Error(`E ${winner}: test gate did not prove exact winner/holder relationship`);
+      }
+      loserPromise = winner === 'confirm'
+        ? fixtures.rejectPayment({
+            ids, settlementId, key: `p57-E-reject-${winner}-${runId}`, applicationName: rejectName,
+          })
+        : fixtures.confirmPayment({
+            ids, settlementId, key: `p57-E-confirm-${winner}-${runId}`, applicationName: confirmName,
+          });
+      loserActivity = await waitForBlockingPid(barriers, loserName, 30_000);
+      exactLocks = await waitForExactAdvisoryBlocker(barriers, loserName, winnerName, ids.group, 30_000);
+      if (!exactLocks?.valid) throw new Error(`E ${winner}: exact production advisory-lock blocker evidence missing`);
+      await barriers.release(fixtureId);
+      trySucceeded = true;
+    } finally {
+      await cleanupBarrierAndProcesses(
+        barriers,
+        psql,
+        fixtureId,
+        [winnerPromise, loserPromise, gateHolderPromise],
+        [winnerName, loserName, gateName],
+        { trySucceeded },
+      );
+    }
+
     let confirm;
     let reject;
     let gateHolder;
@@ -412,9 +700,12 @@ export async function runE({ psql, fixtures, barriers, runId }) {
     } else {
       [confirm, reject, gateHolder] = await Promise.all([loserPromise, winnerPromise, gateHolderPromise]);
     }
-    if (gateHolder.exitCode !== 0) throw new Error(`E ${winner}: test gate holder did not complete cleanly`);
+    await assertBarrierDidNotTimeOut(barriers, fixtureId, `E ${winner} gate`);
+    requireWorkerCompleted(gateHolder, `E ${winner} gate holder`);
+    requireEqual(gateHolder.exitCode, 0, `E ${winner} gate holder exit`);
     requireWorkerCompleted(confirm, `E ${winner} confirm`);
     requireWorkerCompleted(reject, `E ${winner} reject`);
+    await psql.recordWorkerLockEvidence(loserName, { loserActivity, exactLocks });
 
     const winningWorker = winner === 'confirm' ? confirm : reject;
     const losingWorker = winner === 'confirm' ? reject : confirm;
@@ -447,7 +738,14 @@ export async function runE({ psql, fixtures, barriers, runId }) {
     }
     results[winner] = { ids, settlementId, confirm, reject, lockEvidence: { loserActivity, exactLocks }, state };
   }
-  return { status: 'PASS', ...results };
+  return {
+    status: 'PASS',
+    ...results,
+    lockEvidence: {
+      confirm: results.confirm.lockEvidence,
+      reject: results.reject.lockEvidence,
+    },
+  };
 }
 
 export async function runF({ psql, fixtures, barriers, runId }) {
@@ -455,26 +753,41 @@ export async function runF({ psql, fixtures, barriers, runId }) {
   const settlementId = await reportAndSettle(psql, fixtures, ids, runId, 'F');
   await barriers.arm(settlementId, 'f_ledger_failure', settlementId);
 
-  const before = await ledgerSnapshot(psql, ids);
-  const workerName = `p57-${runId}-F-confirm`;
-  const worker = await fixtures.confirmPayment({
-    ids, settlementId, key: `p57-F-confirm-${runId}`, applicationName: workerName,
-  });
-  requireWorkerCompleted(worker, 'F confirm');
-  requireEqual(worker.exitCode, 1, 'F confirmation exit');
-  requireEqual(worker.sqlState, 'P7501', 'F injected SQLSTATE');
-  const combinedFOutput = `${worker.stdout}\n${worker.stderr}`;
-  const intermediateMatch = combinedFOutput.match(
-    /P57_CONTROLLED_LEDGER_FAILURE settlement_status=CONFIRMED confirmed_allocations=([0-9]+) reserved_allocations=([0-9]+)/,
-  );
-  if (!intermediateMatch) {
-    throw new Error('F trigger evidence missing exact CONFIRMED/confirmed/reserved intermediate state');
+  let worker;
+  let before;
+  let fEvidence;
+  let trySucceeded = false;
+  try {
+    before = await ledgerSnapshot(psql, ids);
+    const workerName = `p57-${runId}-F-confirm`;
+    worker = await fixtures.confirmPayment({
+      ids, settlementId, key: `p57-F-confirm-${runId}`, applicationName: workerName,
+    });
+    requireWorkerCompleted(worker, 'F confirm');
+    requireEqual(worker.exitCode, 1, 'F confirmation exit');
+    requireEqual(worker.sqlState, 'P7501', 'F injected SQLSTATE');
+    const combinedFOutput = `${worker.stdout}\n${worker.stderr}`;
+    const intermediateMatch = combinedFOutput.match(
+      /P57_CONTROLLED_LEDGER_FAILURE settlement_status=CONFIRMED confirmed_allocations=([0-9]+) reserved_allocations=([0-9]+)/,
+    );
+    if (!intermediateMatch) {
+      throw new Error('F trigger evidence missing exact CONFIRMED/confirmed/reserved intermediate state');
+    }
+    fEvidence = {
+      settlement_status: 'CONFIRMED',
+      confirmed_allocations: Number(intermediateMatch[1]),
+      reserved_allocations: Number(intermediateMatch[2]),
+    };
+    requireEqual(fEvidence.confirmed_allocations, 6000, 'F intermediate confirmed allocations');
+    requireEqual(fEvidence.reserved_allocations, 0, 'F intermediate reserved allocations');
+    trySucceeded = true;
+  } finally {
+    try {
+      await barriers.disarm(settlementId);
+    } catch (cleanupError) {
+      if (trySucceeded) throw cleanupError;
+    }
   }
-  const fEvidence = {
-    settlement_status: 'CONFIRMED',
-    confirmed_allocations: Number(intermediateMatch[1]),
-    reserved_allocations: Number(intermediateMatch[2]),
-  };
 
   const state = await observerJson(psql, `
     SELECT json_build_object(
@@ -498,37 +811,40 @@ export async function runF({ psql, fixtures, barriers, runId }) {
 
 export async function runG({ psql, fixtures, runId }) {
   const ids = await fixtures.createBase({ name: `P57-G-${runId}`, rideDebtPaise: 10000 });
-  await psql.query(`DELETE FROM public.group_members WHERE id='${ids.outsiderMember}'`);
+  const outsiderDelete = await psql.query(`DELETE FROM public.group_members WHERE id='${ids.outsiderMember}'`);
+  if (outsiderDelete.exitCode !== 0) {
+    throw new Error(`G outsider removal failed: ${outsiderDelete.error ?? outsiderDelete.stderr}`);
+  }
 
   const report = await fixtures.reportPayment({
     ids, amountPaise: 6000, key: `p57-G-report-${runId}`,
     applicationName: `p57-${runId}-G-report`,
   });
+  requireWorkerCompleted(report, 'G report');
   requireEqual(report.exitCode, 0, 'G report');
   const settlementId = await fixtures.getSettlementId(ids);
   const confirm = await fixtures.confirmPayment({
     ids, settlementId, key: `p57-G-confirm-${runId}`,
     applicationName: `p57-${runId}-G-confirm`,
   });
+  requireWorkerCompleted(confirm, 'G confirm');
   requireEqual(confirm.exitCode, 0, 'G confirm');
   const refund = await fixtures.reportRefund({
     ids, settlementId, amountPaise: 2000, key: `p57-G-refund-${runId}`,
     applicationName: `p57-${runId}-G-refund`,
   });
-  requireEqual(refund.exitCode, 0, 'G refund report');
-  requireWorkerCompleted(report, 'G report');
-  requireWorkerCompleted(confirm, 'G confirm');
   requireWorkerCompleted(refund, 'G refund report');
+  requireEqual(refund.exitCode, 0, 'G refund report');
 
   const ledgerBefore = await ledgerSnapshot(psql, ids);
   requireCount(ledgerBefore.length, 2, 'G ledger count');
   requireCount(ledgerBefore.filter((entry) => entry.type === 'SETTLEMENT_REFUNDED').length, 0, 'G pending refund has no ledger effect');
 
   const visibilityChecks = {};
-  for (const [label, userId, memberId, expectedLedger] of [
-    ['payer', ids.payerUser, ids.payerMember, 2],
-    ['recipient', ids.recipientUser, ids.recipientMember, 2],
-    ['outsider', ids.outsiderUser, ids.outsiderMember, 0],
+  for (const [label, userId, expectedLedger, expectedNotifications] of [
+    ['payer', ids.payerUser, 2, '2|PAYMENT_CONFIRMED,REFUND_CONFIRMATION_REQUESTED'],
+    ['recipient', ids.recipientUser, 2, '1|PAYMENT_CONFIRMATION_REQUESTED'],
+    ['outsider', ids.outsiderUser, 0, '0|'],
   ]) {
     const financial = await psql.worker({
       applicationName: `p57-${runId}-G-${label}-financial`,
@@ -536,8 +852,9 @@ export async function runG({ psql, fixtures, runId }) {
       userId,
       sql: `SELECT count(*)::text FROM public.ledger_entries WHERE group_id='${ids.group}';`,
     });
+    requireWorkerCompleted(financial, `G ${label} financial visibility`);
     requireEqual(financial.exitCode, 0, `G ${label} financial SELECT exit`);
-    requireCount(Number(financial.stdout.trim().split('\n').find((line) => /^\d+$/.test(line.trim())) ?? -1), expectedLedger, `G ${label} financial visibility`);
+    requireCount(Number(lastOutputLine(financial.stdout) || -1), expectedLedger, `G ${label} financial visibility`);
 
     const notifications = await psql.worker({
       applicationName: `p57-${runId}-G-${label}-notifications`,
@@ -547,10 +864,11 @@ export async function runG({ psql, fixtures, runId }) {
         FROM public.notifications
         WHERE group_id='${ids.group}';`,
     });
-    requireWorkerCompleted(financial, `G ${label} financial visibility`);
     requireWorkerCompleted(notifications, `G ${label} notifications`);
     requireEqual(notifications.exitCode, 0, `G ${label} notification SELECT exit`);
-    visibilityChecks[label] = notifications.stdout.trim();
+    const actualNotifications = lastOutputLine(notifications.stdout);
+    requireEqual(actualNotifications, expectedNotifications, `G ${label} authenticated notification RLS visibility`);
+    visibilityChecks[label] = actualNotifications;
   }
 
   const directPermissionAttempts = {};
@@ -573,9 +891,9 @@ export async function runG({ psql, fixtures, runId }) {
       userId: ids.payerUser,
       sql,
     });
+    requireWorkerCompleted(attempt, `G authenticated ${operation}`);
     requireEqual(attempt.exitCode, 1, `G authenticated ${operation} exit`);
     requireEqual(attempt.sqlState, '42501', `G authenticated ${operation} SQLSTATE`);
-    requireWorkerCompleted(attempt, `G authenticated ${operation}`);
     directPermissionAttempts[operation] = attempt;
     const unchanged = await ledgerSnapshot(psql, ids);
     requireEqual(JSON.stringify(unchanged), JSON.stringify(ledgerBefore), `G ledger unchanged after authenticated ${operation}`);
@@ -592,9 +910,9 @@ export async function runG({ psql, fixtures, runId }) {
       role: 'postgres',
       sql,
     });
+    requireWorkerCompleted(attempt, `G privileged ${operation}`);
     requireEqual(attempt.exitCode, 1, `G privileged ${operation} exit`);
     requireEqual(attempt.sqlState, 'P0001', `G privileged ${operation} SQLSTATE`);
-    requireWorkerCompleted(attempt, `G privileged ${operation}`);
     privilegedTriggerAttempts[operation] = attempt;
     const unchanged = await ledgerSnapshot(psql, ids);
     requireEqual(JSON.stringify(unchanged), JSON.stringify(ledgerBefore), `G ledger unchanged after privileged ${operation}`);

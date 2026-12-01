@@ -25,8 +25,16 @@ function usage() {
 
 function parseArgs(args) {
   const values = new Map();
+  const booleanFlags = new Set(['--approve-teardown', '--help', '-h']);
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i].startsWith('--')) values.set(args[i], args[i + 1] && !args[i + 1].startsWith('--') ? args[++i] : 'true');
+    if (!args[i].startsWith('--') && args[i] !== '-h') continue;
+    if (booleanFlags.has(args[i])) {
+      values.set(args[i], 'true');
+    } else if (args[i + 1] && !args[i + 1].startsWith('--')) {
+      values.set(args[i], args[++i]);
+    } else {
+      values.set(args[i], 'true');
+    }
   }
   return values;
 }
@@ -106,16 +114,69 @@ export class Phase57Controller {
           if (result.status !== 'PASS') {
             throw new Error(`Scenario ${name} returned ${result.status} instead of PASS`);
           }
-          if (name !== 'G' && name !== 'F') {
-            if (!result.lockEvidence) {
+          if (name === 'A') {
+            const inFlight = result.lockEvidence?.idempotencyEvidence?.inFlight;
+            const claim = result.lockEvidence?.idempotencyEvidence?.claim;
+            const replayId = result.lockEvidence?.idempotencyEvidence?.replaySettlementId;
+            if (
+              !result.lockEvidence?.w2Activity
+              || !result.lockEvidence?.w1ClaimLock?.valid
+              || !inFlight?.w1?.backend_xid
+              || inFlight?.w2?.wait_event_type !== 'Lock'
+              || inFlight?.w2?.wait_event !== 'transactionid'
+              || claim?.status !== 'COMMITTED'
+              || !replayId
+              || claim?.result_ref !== replayId
+              || !Array.isArray(result.lockEvidence?.exactLocks)
+            ) {
+              throw new Error('Scenario A lacks independent lock/idempotency evidence');
+            }
+          } else if (name === 'B') {
+            if (
+              !result['confirm-first']?.lockEvidence?.exactLocks?.valid
+              || !result['cancel-first']?.lockEvidence?.exactLocks?.valid
+            ) {
+              throw new Error('Scenario B lacks independent lock evidence for one or both sub-cases');
+            }
+          } else if (name === 'C' || name === 'D') {
+            if (!result.lockEvidence?.exactLocks?.valid) {
               throw new Error(`Scenario ${name} lacks independent lock evidence`);
             }
+          } else if (name === 'E') {
+            if (
+              !result.confirm?.lockEvidence?.exactLocks?.valid
+              || !result.reject?.lockEvidence?.exactLocks?.valid
+            ) {
+              throw new Error('Scenario E lacks independent lock evidence for one or both sub-cases');
+            }
           }
-          if (name === 'F' && (!result.state || !result.barrier)) {
-            throw new Error('Scenario F lacks independent rollback/intermediate evidence');
+          if (name === 'F') {
+            if (
+              !result.state
+              || !result.barrier
+              || result.barrier.settlement_status !== 'CONFIRMED'
+              || result.barrier.confirmed_allocations !== 6000
+              || result.barrier.reserved_allocations !== 0
+            ) {
+              throw new Error('Scenario F lacks independent rollback/intermediate evidence');
+            }
           }
-          if (name === 'G' && (!result.visibilityChecks || !result.notificationTypes)) {
-            throw new Error('Scenario G lacks independent RLS/notification evidence');
+          if (name === 'G') {
+            if (
+              result.visibilityChecks?.payer == null
+              || result.visibilityChecks?.recipient == null
+              || result.visibilityChecks?.outsider == null
+              || !Array.isArray(result.notificationTypes)
+              || result.notificationTypes.length !== 3
+              || !['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'].every(
+                (op) => result.directPermissionAttempts?.[op]?.sqlState === '42501',
+              )
+              || !['UPDATE', 'DELETE', 'TRUNCATE'].every(
+                (op) => result.privilegedTriggerAttempts?.[op]?.sqlState === 'P0001',
+              )
+            ) {
+              throw new Error('Scenario G lacks independent RLS/notification evidence');
+            }
           }
           this.evidence.scenario(name, result);
         } catch (error) {
@@ -150,6 +211,9 @@ export class Phase57Controller {
       this.evidence.record('abort', {
         status: 'NOT_VERIFIED',
         error: error instanceof Error ? error.message : String(error),
+        resourcesCreated,
+        resourceNames: this.resourceNames,
+        labels: this.labels,
       });
       this.evidence.finalize('NOT_VERIFIED');
       await this.evidence.write();
@@ -158,22 +222,25 @@ export class Phase57Controller {
   }
 }
 
-const args = parseArgs(argv.slice(2));
-if (args.has('--help') || args.has('-h')) {
-  console.log(usage());
-} else {
-  const approvedImageId = args.get('--approved-image-id');
-  const approvedImageDigest = args.get('--approved-image-digest');
-  if (!approvedImageId?.startsWith('sha256:') || !approvedImageDigest?.startsWith('sha256:')) {
-    console.error(usage());
-    process.exitCode = 2;
+const isEntrypoint = argv[1] && path.resolve(argv[1]) === fileURLToPath(import.meta.url);
+if (isEntrypoint) {
+  const args = parseArgs(argv.slice(2));
+  if (args.has('--help') || args.has('-h')) {
+    console.log(usage());
   } else {
-    const controller = new Phase57Controller({
-      approvedImageId,
-      approvedImageDigest,
-      approveTeardown: args.has('--approve-teardown'),
-      postgresPassword: `p57-${crypto.randomBytes(32).toString('hex')}`,
-    });
-    process.exitCode = await controller.run();
+    const approvedImageId = args.get('--approved-image-id');
+    const approvedImageDigest = args.get('--approved-image-digest');
+    if (!approvedImageId?.startsWith('sha256:') || !approvedImageDigest?.startsWith('sha256:')) {
+      console.error(usage());
+      process.exitCode = 2;
+    } else {
+      const controller = new Phase57Controller({
+        approvedImageId,
+        approvedImageDigest,
+        approveTeardown: args.has('--approve-teardown'),
+        postgresPassword: `p57-${crypto.randomBytes(32).toString('hex')}`,
+      });
+      process.exitCode = await controller.run();
+    }
   }
 }

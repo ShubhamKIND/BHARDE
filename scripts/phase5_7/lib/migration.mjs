@@ -16,7 +16,7 @@ export class MigrationRunner {
   }
 
   async applyAll() {
-    await this.psql.query(`
+    const schemaInit = await this.psql.query(`
       CREATE SCHEMA IF NOT EXISTS phase5_7;
       CREATE TABLE IF NOT EXISTS phase5_7.migration_ledger (
         version text PRIMARY KEY,
@@ -35,12 +35,17 @@ export class MigrationRunner {
         evidence jsonb
       );
     `);
+    if (schemaInit.exitCode !== 0) {
+      throw new Error(`Could not initialize phase5_7 ledger tables: ${schemaInit.error ?? schemaInit.stderr}`);
+    }
 
     const dir = path.join(this.repositoryRoot, 'supabase', 'migrations');
     const entries = await fs.readdir(dir);
     for (const version of MIGRATION_VERSIONS) {
-      const file = entries.find((name) => name.startsWith(version));
-      if (!file) throw new Error(`Missing migration ${version}`);
+      const matched = entries.filter((name) => name.startsWith(version));
+      if (matched.length === 0) throw new Error(`Missing migration ${version}`);
+      if (matched.length > 1) throw new Error(`Ambiguous migration files for ${version}: ${matched.join(', ')}`);
+      const file = matched[0];
       const fullPath = path.join(dir, file);
       const source = await fs.readFile(fullPath, 'utf8');
       const sha256 = crypto.createHash('sha256').update(source).digest('hex');
@@ -48,6 +53,9 @@ export class MigrationRunner {
       const existing = await this.psql.query(
         `SELECT sha256 FROM phase5_7.migration_ledger WHERE version='${version}'`,
       );
+      if (existing.exitCode !== 0) {
+        throw new Error(`Could not query migration ledger for ${version}: ${existing.error ?? existing.stderr}`);
+      }
       if (existing.stdout.trim()) {
         const recorded = existing.stdout.trim();
         if (recorded !== sha256) throw new Error(`Migration ledger hash mismatch for ${version}`);
@@ -105,7 +113,23 @@ export class MigrationRunner {
           (SELECT count(*) FROM phase5_7.migration_ledger)
       )::text
     `);
-    if (protections.exitCode !== 0) throw new Error('Could not verify migration protections');
-    this.evidence.record('protections', protections.stdout.trim());
+    if (protections.exitCode !== 0 || !protections.stdout.trim()) {
+      throw new Error('Could not verify migration protections');
+    }
+    let parsedProtections;
+    try {
+      parsedProtections = JSON.parse(protections.stdout.trim());
+    } catch {
+      throw new Error('Migration protections query returned invalid JSON');
+    }
+    if (
+      parsedProtections.ledger_update_or_delete_trigger !== true
+      || parsedProtections.ledger_truncate_trigger !== true
+      || parsedProtections.notification_recipient_policy !== true
+      || Number(parsedProtections.migration_count) !== MIGRATION_VERSIONS.length
+    ) {
+      throw new Error(`Migration protection check failed: ${protections.stdout.trim()}`);
+    }
+    this.evidence.record('protections', parsedProtections);
   }
 }

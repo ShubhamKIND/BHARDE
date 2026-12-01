@@ -15,7 +15,13 @@ export function runProcess(command, args, options = {}) {
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      child.kill();
+      try { child.kill('SIGTERM'); } catch {}
+      const forceKill = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill('SIGKILL'); } catch {}
+        }
+      }, 1000);
+      forceKill.unref();
       reject(new Error(`Process timed out after ${timeoutMs}ms: ${command} ${args.join(' ')}`));
     }, timeoutMs);
 
@@ -33,6 +39,7 @@ export function runProcess(command, args, options = {}) {
       clearTimeout(timer);
       resolve({ exitCode: exitCode ?? -1, signal, stdout, stderr });
     });
+    child.stdin.on('error', () => {});
     if (options.stdin !== undefined) child.stdin.end(options.stdin);
     else child.stdin.end();
   });

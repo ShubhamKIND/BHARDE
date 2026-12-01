@@ -95,7 +95,7 @@ export class BarrierCoordinator {
   async arm(fixtureId, event, targetId) {
     const escaped = (value) => String(value).replaceAll("'", "''");
     const result = await this.psql.query(`
-      INSERT INTO phase5_7.barriers(fixture_id,event,target_id)
+      INSERT INTO phase5_7.barriers(fixture_id,event,target_id,gate_key)
       VALUES (
         '${escaped(fixtureId)}',
         '${escaped(event)}',
@@ -107,12 +107,13 @@ export class BarrierCoordinator {
           gate_key=EXCLUDED.gate_key,reached=false,released=false,
           timed_out=false,evidence=NULL;
     `);
-    if (result.exitCode !== 0) throw new Error(`Could not arm barrier ${fixtureId}`);
+    if (result.exitCode !== 0) throw new Error(`Could not arm barrier ${fixtureId}: ${result.error ?? result.stderr}`);
     const gate = await this.psql.query(
       `SELECT gate_key::text FROM phase5_7.barriers WHERE fixture_id='${escaped(fixtureId)}'`,
     );
-    if (gate.exitCode !== 0 || !gate.stdout.trim()) throw new Error(`Could not read gate key ${fixtureId}`);
-    return gate.stdout.trim();
+    const gateKey = gate.stdout.trim();
+    if (gate.exitCode !== 0 || !/^-?[0-9]+$/.test(gateKey)) throw new Error(`Could not read gate key ${fixtureId}`);
+    return gateKey;
   }
 
   async startGateHolder(fixtureId, applicationName) {
@@ -172,7 +173,7 @@ export class BarrierCoordinator {
             evidence=jsonb_build_object(
               'holder_pid',pg_backend_pid(),
               'group_id','${escapedGroup}',
-              'lock_kind','production-group-advisory-xact-lock',
+              'lock_kind','session-advisory-lock-on-production-group-key',
               'gate_kind','session-holder'
             )
         WHERE fixture_id=v_fixture;
@@ -201,7 +202,15 @@ export class BarrierCoordinator {
     const result = await this.psql.query(
       `UPDATE phase5_7.barriers SET released=true WHERE fixture_id='${escaped}'`,
     );
-    if (result.exitCode !== 0) throw new Error(`Could not release barrier ${fixtureId}`);
+    if (result.exitCode !== 0) throw new Error(`Could not release barrier ${fixtureId}: ${result.error ?? result.stderr}`);
+  }
+
+  async disarm(fixtureId) {
+    const escaped = String(fixtureId).replaceAll("'", "''");
+    const result = await this.psql.query(
+      `DELETE FROM phase5_7.barriers WHERE fixture_id='${escaped}'`,
+    );
+    if (result.exitCode !== 0) throw new Error(`Could not disarm barrier ${fixtureId}: ${result.error ?? result.stderr}`);
   }
 
   async getGate(fixtureId) {
@@ -220,7 +229,7 @@ export class BarrierCoordinator {
     while (Date.now() < deadline) {
       const gateText = await this.getGate(fixtureId);
       if (!gateText) return false;
-      const [gateKey, released, timedOut, reached] = gateText.split('|');
+      const [gateKey, released, timedOut] = gateText.split('|');
       if (timedOut === 'true' || released === 'true') return false;
       const evidence = await this.exactGateEvidence(
         fixtureId,
@@ -229,7 +238,7 @@ export class BarrierCoordinator {
         gateKey,
       );
       if (evidence?.valid) {
-        await this.psql.query(`
+        const update = await this.psql.query(`
           UPDATE phase5_7.barriers
           SET reached=true,
               reached_at=clock_timestamp(),
@@ -237,11 +246,59 @@ export class BarrierCoordinator {
           FROM (SELECT '${JSON.stringify(evidence).replaceAll("'", "''")}'::text AS evidence) x
           WHERE fixture_id='${String(fixtureId).replaceAll("'", "''")}'
         `);
+        if (update.exitCode !== 0) {
+          throw new Error(`Could not record barrier reach for ${fixtureId}: ${update.error ?? update.stderr}`);
+        }
         return true;
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     return false;
+  }
+
+  async waitForGateHolder(fixtureId, holderApplicationName, gateKey, timeoutMs = 30_000) {
+    const escapedHolder = String(holderApplicationName).replaceAll("'", "''");
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const gateText = await this.getGate(fixtureId);
+      if (!gateText) return null;
+      const [, released, timedOut] = gateText.split('|');
+      if (released === 'true' || timedOut === 'true') return null;
+      const result = await this.psql.query(`
+        WITH gate AS (
+          SELECT ${gateKey}::bigint AS key
+        )
+        SELECT json_build_object(
+          'pid',a.pid,
+          'application_name',a.application_name,
+          'granted',l.granted,
+          'locktype',l.locktype,
+          'classid',l.classid,
+          'objid',l.objid,
+          'objsubid',l.objsubid
+        )::text
+        FROM pg_stat_activity a
+        JOIN pg_locks l ON l.pid=a.pid
+        CROSS JOIN gate
+        WHERE a.application_name='${escapedHolder}'
+          AND l.locktype='advisory'
+          AND l.granted=true
+          AND l.classid=((gate.key>>32) & 4294967295)::oid
+          AND l.objid=(gate.key & 4294967295)::oid
+          AND l.objsubid=1
+        LIMIT 1
+      `);
+      if (result.exitCode === 0 && result.stdout.trim()) {
+        try {
+          const holder = JSON.parse(result.stdout.trim());
+          if (holder?.granted === true && Number.isInteger(holder.pid) && holder.pid > 0) {
+            return { valid: true, holder };
+          }
+        } catch {}
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return null;
   }
 
   async waitForWorkerApplication(applicationName, timeoutMs = 30_000) {
@@ -273,9 +330,9 @@ export class BarrierCoordinator {
         CROSS JOIN k
         WHERE a.application_name IN (${names})
           AND l.locktype='advisory'
-          AND l.classid=(k.key>>32)::oid
+          AND l.classid=((k.key>>32) & 4294967295)::oid
           AND l.objid=(k.key & 4294967295)::oid
-          AND l.objsubid=2
+          AND l.objsubid=1
         ORDER BY a.application_name,l.pid
       ) q
     `;
@@ -301,9 +358,9 @@ export class BarrierCoordinator {
         CROSS JOIN k
         WHERE a.application_name IN (${names})
           AND l.locktype='advisory'
-          AND l.classid=(k.key>>32)::oid
+          AND l.classid=((k.key>>32) & 4294967295)::oid
           AND l.objid=(k.key & 4294967295)::oid
-          AND l.objsubid=2
+          AND l.objsubid=1
       )
       SELECT json_agg(row_to_json(w) ORDER BY w.application_name)::text
       FROM workers w
@@ -318,8 +375,7 @@ export class BarrierCoordinator {
     if (!Array.isArray(rows)) return null;
     const holder = rows.find((row) =>
       row.application_name === holderApplicationName
-      && row.granted === true
-      && row.wait_event_type == null,
+      && row.granted === true,
     );
     const waiter = rows.find((row) =>
       row.application_name === waiterApplicationName
@@ -333,38 +389,97 @@ export class BarrierCoordinator {
     return { valid: true, holder, waiter };
   }
 
-  async exactIdempotencyClaimEvidence(applicationName, operationName, key, userId) {
-    const escapedName = String(applicationName).replaceAll("'", "''");
-    const escapedOperation = String(operationName).replaceAll("'", "''");
-    const escapedKey = String(key).replaceAll("'", "''");
-    const escapedUser = String(userId).replaceAll("'", "''");
+  async exactInFlightIdempotencyEvidence(w1ApplicationName, w2ApplicationName, groupId) {
+    const escapedW1 = String(w1ApplicationName).replaceAll("'", "''");
+    const escapedW2 = w2ApplicationName ? String(w2ApplicationName).replaceAll("'", "''") : null;
+    const escapedGroup = String(groupId).replaceAll("'", "''");
     const result = await this.psql.query(`
+      WITH k AS (
+        SELECT hashtextextended('${escapedGroup}'::text, 0) AS key
+      )
       SELECT json_build_object(
-        'worker',(SELECT json_build_object(
+        'w1',(SELECT json_build_object(
           'pid',a.pid,
           'application_name',a.application_name,
+          'state',a.state,
+          'wait_event_type',a.wait_event_type,
+          'wait_event',a.wait_event,
+          'backend_xid',a.backend_xid::text,
+          'blockers',pg_blocking_pids(a.pid)
+        ) FROM pg_stat_activity a
+         WHERE a.application_name='${escapedW1}'
+         LIMIT 1),
+        'w1_xact_lock',(SELECT json_agg(json_build_object(
+          'pid',l.pid,
+          'locktype',l.locktype,
+          'transactionid',l.transactionid::text,
+          'mode',l.mode,
+          'granted',l.granted
+        )) FROM pg_locks l
+         WHERE l.locktype='transactionid'
+           AND l.granted=true
+           AND l.pid=(SELECT pid FROM pg_stat_activity WHERE application_name='${escapedW1}' LIMIT 1)),
+        'w1_claim_table_lock',(SELECT json_agg(json_build_object(
+          'pid',l.pid,
+          'locktype',l.locktype,
+          'mode',l.mode,
+          'granted',l.granted
+        )) FROM pg_locks l
+         WHERE l.locktype='relation'
+           AND l.relation='private.idempotency_claims'::regclass
+           AND l.granted=true
+           AND l.pid=(SELECT pid FROM pg_stat_activity WHERE application_name='${escapedW1}' LIMIT 1)),
+        'w1_settlements_lock',(SELECT json_agg(json_build_object(
+          'pid',l.pid,
+          'locktype',l.locktype,
+          'mode',l.mode,
+          'granted',l.granted
+        )) FROM pg_locks l
+         WHERE l.locktype='relation'
+           AND l.relation='public.settlements'::regclass
+           AND l.pid=(SELECT pid FROM pg_stat_activity WHERE application_name='${escapedW1}' LIMIT 1)),
+        'w2',${escapedW2 ? `(SELECT json_build_object(
+          'pid',a.pid,
+          'application_name',a.application_name,
+          'state',a.state,
           'wait_event_type',a.wait_event_type,
           'wait_event',a.wait_event,
           'blockers',pg_blocking_pids(a.pid)
         ) FROM pg_stat_activity a
-         WHERE a.application_name='${escapedName}'
-         LIMIT 1),
-        'claim',(SELECT json_build_object(
-          'id',c.id,
-          'user_id',c.user_id,
-          'operation_name',c.operation_name,
-          'key',c.key,
-          'status',c.status
-        ) FROM private.idempotency_claims c
-         WHERE c.user_id='${escapedUser}'::uuid
-           AND c.operation_name='${escapedOperation}'
-           AND c.key='${escapedKey}'
-         LIMIT 1),
-        'claim_lock',(SELECT json_agg(row_to_json(l))
-          FROM pg_locks l
-          WHERE l.locktype='transactionid'
-            AND l.pid=(SELECT pid FROM pg_stat_activity
-                       WHERE application_name='${escapedName}' LIMIT 1))
+         WHERE a.application_name='${escapedW2}'
+         LIMIT 1)` : 'NULL'},
+        'w2_claim_table_lock',${escapedW2 ? `(SELECT json_agg(json_build_object(
+          'pid',l.pid,
+          'locktype',l.locktype,
+          'mode',l.mode,
+          'granted',l.granted
+        )) FROM pg_locks l
+         WHERE l.locktype='relation'
+           AND l.relation='private.idempotency_claims'::regclass
+           AND l.granted=true
+           AND l.pid=(SELECT pid FROM pg_stat_activity WHERE application_name='${escapedW2}' LIMIT 1))` : 'NULL'},
+        'w2_waiting_xact_lock',${escapedW2 ? `(SELECT json_agg(json_build_object(
+          'pid',l.pid,
+          'locktype',l.locktype,
+          'transactionid',l.transactionid::text,
+          'mode',l.mode,
+          'granted',l.granted
+        )) FROM pg_locks l
+         WHERE l.locktype='transactionid'
+           AND l.granted=false
+           AND l.pid=(SELECT pid FROM pg_stat_activity WHERE application_name='${escapedW2}' LIMIT 1))` : 'NULL'},
+        'w2_advisory_lock',${escapedW2 ? `(SELECT json_agg(json_build_object(
+          'pid',l.pid,
+          'locktype',l.locktype,
+          'mode',l.mode,
+          'granted',l.granted
+        )) FROM pg_locks l
+         CROSS JOIN k
+         WHERE l.locktype='advisory'
+           AND l.classid=((k.key>>32) & 4294967295)::oid
+           AND l.objid=(k.key & 4294967295)::oid
+           AND l.objsubid=1
+           AND l.pid=(SELECT pid FROM pg_stat_activity WHERE application_name='${escapedW2}' LIMIT 1))` : 'NULL'}
       )::text
     `);
     if (result.exitCode !== 0 || !result.stdout.trim()) return null;
@@ -375,22 +490,53 @@ export class BarrierCoordinator {
     }
   }
 
-  async waitForIdempotencyClaimAndGroupWait(fixtureId, applicationName, holderApplicationName, groupId, userId, timeoutMs = 30_000) {
+  async exactCommittedIdempotencyClaim(operationName, key, userId) {
+    const escapedOperation = String(operationName).replaceAll("'", "''");
+    const escapedKey = String(key).replaceAll("'", "''");
+    const escapedUser = String(userId).replaceAll("'", "''");
+    const result = await this.psql.query(`
+      SELECT json_build_object(
+        'id',c.id,
+        'user_id',c.user_id,
+        'operation_name',c.operation_name,
+        'key',c.key,
+        'status',c.status,
+        'result_ref',c.result_ref,
+        'result_status',c.result_status,
+        'result_payload',c.result_payload
+      )::text
+      FROM private.idempotency_claims c
+      WHERE c.user_id='${escapedUser}'::uuid
+        AND c.operation_name='${escapedOperation}'
+        AND c.key='${escapedKey}'
+      LIMIT 1
+    `);
+    if (result.exitCode !== 0 || !result.stdout.trim()) return null;
+    try {
+      return JSON.parse(result.stdout.trim());
+    } catch {
+      return null;
+    }
+  }
+
+  async waitForIdempotencyClaimAndGroupWait(w1ApplicationName, holderApplicationName, groupId, timeoutMs = 30_000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      const claim = await this.exactIdempotencyClaimEvidence(
-        applicationName,
-        'rpc_report_payment',
-        fixtureId,
-        userId,
-      );
-      if (claim?.claim && claim.claim.status === 'IN_PROGRESS') {
+      const inFlight = await this.exactInFlightIdempotencyEvidence(w1ApplicationName, null, groupId);
+      const w1HasClaimLock = Array.isArray(inFlight?.w1_claim_table_lock)
+        && inFlight.w1_claim_table_lock.some((row) => row.mode === 'RowExclusiveLock');
+      const w1HasXact = Array.isArray(inFlight?.w1_xact_lock)
+        && inFlight.w1_xact_lock.length === 1
+        && Boolean(inFlight?.w1?.backend_xid)
+        && inFlight.w1_xact_lock[0].transactionid === inFlight.w1.backend_xid;
+      const w1NoSettlementLock = !inFlight?.w1_settlements_lock || inFlight.w1_settlements_lock.length === 0;
+      if (w1HasClaimLock && w1HasXact && w1NoSettlementLock) {
         const lock = await this.validateExactAdvisoryBlocker(
-          applicationName,
+          w1ApplicationName,
           holderApplicationName,
           groupId,
         );
-        if (lock?.valid) return { valid: true, claim, lock };
+        if (lock?.valid) return { valid: true, inFlight, lock };
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
@@ -413,7 +559,7 @@ export class BarrierCoordinator {
         WHERE a.application_name='${escapedHolder}'
           AND l.locktype='advisory'
           AND l.granted=true
-          AND l.classid=(gate.key::numeric>>32)::oid
+          AND l.classid=((gate.key>>32) & 4294967295)::oid
           AND l.objid=(gate.key & 4294967295)::oid
           AND l.objsubid=1
       ),
@@ -427,7 +573,7 @@ export class BarrierCoordinator {
         WHERE a.application_name='${escapedWorker}'
           AND l.locktype='advisory'
           AND l.granted=false
-          AND l.classid=(gate.key::numeric>>32)::oid
+          AND l.classid=((gate.key>>32) & 4294967295)::oid
           AND l.objid=(gate.key & 4294967295)::oid
           AND l.objsubid=1
       )
@@ -450,10 +596,10 @@ export class BarrierCoordinator {
     if (holders.length !== 1 || workers.length !== 1) return { valid: false, evidence };
     const holder = holders[0];
     const worker = workers[0];
-    if (worker.blockers.length !== 1 || worker.blockers[0] !== holder.pid) {
+    if (!Array.isArray(worker.blockers) || worker.blockers.length !== 1 || worker.blockers[0] !== holder.pid) {
       return { valid: false, evidence };
     }
-    if (worker.wait_event !== 'advisory') {
+    if (worker.wait_event_type !== 'Lock' || worker.wait_event !== 'advisory') {
       return { valid: false, evidence };
     }
     return { valid: true, evidence };

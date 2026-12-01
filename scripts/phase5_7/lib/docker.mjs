@@ -68,7 +68,18 @@ export class DockerAdapter {
         id: container.Id,
         name: container.Name?.replace(/^\//, ''),
         imageId: container.Image,
-        state: container.State,
+        state: {
+          status: container.State?.Status ?? null,
+          running: container.State?.Running ?? null,
+          paused: container.State?.Paused ?? null,
+          restarting: container.State?.Restarting ?? null,
+          oomKilled: container.State?.OOMKilled ?? null,
+          dead: container.State?.Dead ?? null,
+          pid: container.State?.Pid ?? null,
+          exitCode: container.State?.ExitCode ?? null,
+          startedAt: container.State?.StartedAt ?? null,
+          finishedAt: container.State?.FinishedAt ?? null,
+        },
         labels: container.Config?.Labels ?? {},
         mounts,
         networks: networkAttachments,
@@ -123,6 +134,9 @@ export class DockerAdapter {
   }
 
   async createResources(postgresPassword) {
+    if (!postgresPassword || String(postgresPassword).length < 16) {
+      throw new Error('Disposable Postgres password is required');
+    }
     const labelArgs = Object.entries(this.labels).flatMap(([key, value]) => ['--label', `${key}=${value}`]);
 
     let result = await runProcess('docker', ['volume', 'create', ...labelArgs, this.resourceNames.volume], { timeoutMs: 30_000 });
@@ -240,13 +254,29 @@ export class DockerAdapter {
 
   async verifyActualPort() {
     const container = await inspectResource('container', this.resourceNames.container);
-    const bindings = container?.NetworkSettings?.Ports?.['5432/tcp'] ?? null;
+    const ports = container?.NetworkSettings?.Ports ?? {};
+    const bindings = ports['5432/tcp'] ?? null;
     if (!Array.isArray(bindings) || bindings.length !== 1) {
       throw new Error('Published PostgreSQL port is missing or ambiguous');
     }
     const binding = bindings[0];
-    if (binding.HostIp !== '127.0.0.1' || !/^[1-9][0-9]{0,4}$/.test(String(binding.HostPort))) {
+    const portNum = Number(binding.HostPort);
+    if (
+      binding.HostIp !== '127.0.0.1'
+      || !/^[1-9][0-9]{0,4}$/.test(String(binding.HostPort))
+      || !Number.isInteger(portNum)
+      || portNum < 1
+      || portNum > 65535
+    ) {
       throw new Error(`Unsafe PostgreSQL port binding: ${binding.HostIp}:${binding.HostPort}`);
+    }
+    for (const [portProto, entries] of Object.entries(ports)) {
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        if (entry?.HostIp && entry.HostIp !== '127.0.0.1') {
+          throw new Error(`Unexpected non-loopback port binding on ${portProto}: ${entry.HostIp}:${entry.HostPort}`);
+        }
+      }
     }
     return binding;
   }

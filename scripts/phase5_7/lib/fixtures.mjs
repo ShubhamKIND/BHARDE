@@ -1,9 +1,5 @@
 import crypto from 'node:crypto';
 
-function uid(prefix) {
-  return `${prefix}-${crypto.randomUUID()}`;
-}
-
 export class FixtureManager {
   constructor(psql) {
     this.psql = psql;
@@ -85,7 +81,7 @@ export class FixtureManager {
         'CASH',
         '${allocations.replaceAll("'", "''")}'::jsonb,
         'P57 report',
-        '${key}'
+        '${String(key).replaceAll("'", "''")}'
       );`,
     });
   }
@@ -95,7 +91,7 @@ export class FixtureManager {
       applicationName,
       role: 'authenticated',
       userId: userId ?? ids.recipientUser,
-      sql: `SELECT public.rpc_confirm_payment('${settlementId}'::uuid, '${key}');`,
+      sql: `SELECT public.rpc_confirm_payment('${settlementId}'::uuid, '${String(key).replaceAll("'", "''")}');`,
     });
   }
 
@@ -104,7 +100,7 @@ export class FixtureManager {
       applicationName,
       role: 'authenticated',
       userId: ids.recipientUser,
-      sql: `SELECT public.rpc_reject_payment('${settlementId}'::uuid, 'P57 reject', '${key}');`,
+      sql: `SELECT public.rpc_reject_payment('${settlementId}'::uuid, 'P57 reject', '${String(key).replaceAll("'", "''")}');`,
     });
   }
 
@@ -124,7 +120,7 @@ export class FixtureManager {
         ${amountPaise},
         '${allocations.replaceAll("'", "''")}'::jsonb,
         'P57 refund',
-        '${key}'
+        '${String(key).replaceAll("'", "''")}'
       );`,
     });
   }
@@ -134,7 +130,7 @@ export class FixtureManager {
       applicationName,
       role: 'authenticated',
       userId: ids.recipientUser,
-      sql: `SELECT public.rpc_cancel_ride('${ids.ride}'::uuid, '${key}');`,
+      sql: `SELECT public.rpc_cancel_ride('${ids.ride}'::uuid, '${String(key).replaceAll("'", "''")}');`,
     });
   }
 
