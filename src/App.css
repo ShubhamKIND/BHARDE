@@ -1,0 +1,53 @@
+/* ==========================================================================
+   BHARDE. — Application-Level Stylesheet
+   Minimal, reusable editorial primitives built on index.css tokens
+   ========================================================================== */
+
+@layer components {
+  .app-shell {
+    width: 100%;
+    min-height: 100dvh;
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+  }
+
+  .editorial-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-card);
+    box-shadow: 0 1px 2px rgba(23, 23, 19, 0.03);
+  }
+
+  .editorial-divider {
+    height: 1px;
+    width: 100%;
+    background-color: var(--border-default);
+    border: 0;
+  }
+
+  .amount-give {
+    color: var(--color-to-give);
+  }
+
+  .amount-receive {
+    color: var(--color-to-receive);
+  }
+
+  .pill-give {
+    color: var(--color-to-give);
+    background-color: var(--bg-to-give);
+  }
+
+  .pill-receive {
+    color: var(--color-to-receive);
+    background-color: var(--bg-to-receive);
+  }
+
+  .bottom-nav-safe {
+    padding-bottom: max(var(--space-2), env(safe-area-inset-bottom));
+  }
+
+  .fab-safe {
+    bottom: calc(5.25rem + env(safe-area-inset-bottom));
+  }
+}

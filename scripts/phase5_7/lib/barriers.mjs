@@ -1,0 +1,496 @@
+export class BarrierCoordinator {
+  constructor(psql) {
+    this.psql = psql;
+  }
+
+  async install() {
+    const sql = `
+      CREATE SCHEMA IF NOT EXISTS phase5_7;
+      CREATE TABLE IF NOT EXISTS phase5_7.barriers (
+        fixture_id text PRIMARY KEY,
+        event text NOT NULL,
+        target_id text NOT NULL,
+        gate_key bigint,
+        reached boolean NOT NULL DEFAULT false,
+        released boolean NOT NULL DEFAULT false,
+        timed_out boolean NOT NULL DEFAULT false,
+        reached_at timestamptz,
+        evidence jsonb
+      );
+
+      CREATE OR REPLACE FUNCTION phase5_7.trg_settlement_insert_barrier()
+      RETURNS trigger LANGUAGE plpgsql AS $$
+      DECLARE
+        v_fixture text;
+        v_gate_key bigint;
+      BEGIN
+        SELECT fixture_id INTO v_fixture
+        FROM phase5_7.barriers
+        WHERE event='settlement_insert' AND target_id=NEW.group_id::text;
+        IF v_fixture IS NOT NULL THEN
+          SELECT gate_key INTO v_gate_key
+          FROM phase5_7.barriers WHERE fixture_id=v_fixture;
+          PERFORM pg_advisory_xact_lock(v_gate_key);
+        END IF;
+        RETURN NEW;
+      END $$;
+      DROP TRIGGER IF EXISTS p57_settlement_insert_barrier ON public.settlements;
+      CREATE TRIGGER p57_settlement_insert_barrier BEFORE INSERT ON public.settlements
+      FOR EACH ROW EXECUTE FUNCTION phase5_7.trg_settlement_insert_barrier();
+
+      CREATE OR REPLACE FUNCTION phase5_7.trg_settlement_update_barrier()
+      RETURNS trigger LANGUAGE plpgsql AS $$
+      DECLARE
+        v_fixture text;
+        v_gate_key bigint;
+      BEGIN
+        SELECT fixture_id INTO v_fixture
+        FROM phase5_7.barriers
+        WHERE event='settlement_update' AND target_id=NEW.id::text;
+        IF v_fixture IS NOT NULL THEN
+          SELECT gate_key INTO v_gate_key
+          FROM phase5_7.barriers WHERE fixture_id=v_fixture;
+          PERFORM pg_advisory_xact_lock(v_gate_key);
+        END IF;
+        RETURN NEW;
+      END $$;
+      DROP TRIGGER IF EXISTS p57_settlement_update_barrier ON public.settlements;
+      CREATE TRIGGER p57_settlement_update_barrier BEFORE UPDATE ON public.settlements
+      FOR EACH ROW EXECUTE FUNCTION phase5_7.trg_settlement_update_barrier();
+
+      CREATE OR REPLACE FUNCTION phase5_7.trg_ledger_failure()
+      RETURNS trigger LANGUAGE plpgsql AS $$
+      DECLARE
+        v_settlement_status text;
+        v_confirmed_allocations bigint;
+        v_reserved_sum bigint;
+      BEGIN
+        IF NEW.type='SETTLEMENT_CONFIRMED' AND NEW.settlement_id::text IN (
+          SELECT target_id FROM phase5_7.barriers WHERE event='f_ledger_failure'
+        ) THEN
+          SELECT status INTO v_settlement_status FROM public.settlements WHERE id=NEW.settlement_id;
+          SELECT COALESCE(SUM(amount_paise),0) INTO v_confirmed_allocations
+          FROM public.settlement_allocations
+          WHERE settlement_id=NEW.settlement_id AND allocation_state='CONFIRMED';
+          SELECT COALESCE(SUM(amount_paise),0) INTO v_reserved_sum
+          FROM public.settlement_allocations
+          WHERE settlement_id=NEW.settlement_id AND allocation_state='RESERVED';
+          RAISE EXCEPTION
+            'P57_CONTROLLED_LEDGER_FAILURE settlement_status=% confirmed_allocations=% reserved_allocations=%',
+            v_settlement_status,
+            v_confirmed_allocations,
+            v_reserved_sum
+            USING ERRCODE='P7501';
+        END IF;
+        RETURN NEW;
+      END $$;
+      DROP TRIGGER IF EXISTS p57_ledger_failure ON public.ledger_entries;
+      CREATE TRIGGER p57_ledger_failure BEFORE INSERT ON public.ledger_entries
+      FOR EACH ROW EXECUTE FUNCTION phase5_7.trg_ledger_failure();
+    `;
+    const result = await this.psql.query(sql);
+    if (result.exitCode !== 0) throw new Error(`Barrier installation failed: ${result.error ?? result.stderr}`);
+  }
+
+  async arm(fixtureId, event, targetId) {
+    const escaped = (value) => String(value).replaceAll("'", "''");
+    const result = await this.psql.query(`
+      INSERT INTO phase5_7.barriers(fixture_id,event,target_id)
+      VALUES (
+        '${escaped(fixtureId)}',
+        '${escaped(event)}',
+        '${escaped(targetId)}',
+        hashtextextended('phase57-gate:' || '${escaped(fixtureId)}', 0)
+      )
+      ON CONFLICT (fixture_id) DO UPDATE
+      SET event=EXCLUDED.event,target_id=EXCLUDED.target_id,
+          gate_key=EXCLUDED.gate_key,reached=false,released=false,
+          timed_out=false,evidence=NULL;
+    `);
+    if (result.exitCode !== 0) throw new Error(`Could not arm barrier ${fixtureId}`);
+    const gate = await this.psql.query(
+      `SELECT gate_key::text FROM phase5_7.barriers WHERE fixture_id='${escaped(fixtureId)}'`,
+    );
+    if (gate.exitCode !== 0 || !gate.stdout.trim()) throw new Error(`Could not read gate key ${fixtureId}`);
+    return gate.stdout.trim();
+  }
+
+  async startGateHolder(fixtureId, applicationName) {
+    const escaped = (value) => String(value).replaceAll("'", "''");
+    const gate = await this.psql.query(
+      `SELECT gate_key::text FROM phase5_7.barriers WHERE fixture_id='${escaped(fixtureId)}'`,
+    );
+    if (gate.exitCode !== 0 || !gate.stdout.trim()) throw new Error(`Missing gate key ${fixtureId}`);
+    const gateKey = gate.stdout.trim();
+    const sql = `
+      DO $gate$
+      DECLARE
+        v_deadline timestamptz := clock_timestamp() + interval '90 seconds';
+        v_fixture text := '${escaped(fixtureId)}';
+      BEGIN
+        PERFORM pg_advisory_lock(${gateKey});
+        UPDATE phase5_7.barriers
+        SET reached=false, reached_at=clock_timestamp(),
+            evidence=jsonb_build_object(
+              'holder_pid',pg_backend_pid(),
+              'gate_key',${gateKey},
+              'gate_kind','test-only-session-advisory-lock'
+            )
+        WHERE fixture_id=v_fixture;
+        LOOP
+          IF EXISTS (SELECT 1 FROM phase5_7.barriers WHERE fixture_id=v_fixture AND released=true) THEN
+            PERFORM pg_advisory_unlock(${gateKey});
+            RETURN;
+          END IF;
+          IF clock_timestamp() >= v_deadline THEN
+            UPDATE phase5_7.barriers
+            SET timed_out=true
+            WHERE fixture_id=v_fixture;
+            PERFORM pg_advisory_unlock(${gateKey});
+            RETURN;
+          END IF;
+          PERFORM pg_sleep(0.05);
+        END LOOP;
+      END
+      $gate$;
+    `;
+    return this.psql.session({ applicationName, sql, timeoutMs: 180_000 });
+  }
+
+  async startProductionLockHolder(fixtureId, applicationName, groupId) {
+    const escapedFixture = String(fixtureId).replaceAll("'", "''");
+    const escapedGroup = String(groupId).replaceAll("'", "''");
+    const sql = `
+      DO $gate$
+      DECLARE
+        v_deadline timestamptz := clock_timestamp() + interval '90 seconds';
+        v_fixture text := '${escapedFixture}';
+      BEGIN
+        PERFORM pg_advisory_lock(hashtextextended('${escapedGroup}'::text, 0));
+        UPDATE phase5_7.barriers
+        SET reached=true, reached_at=clock_timestamp(),
+            evidence=jsonb_build_object(
+              'holder_pid',pg_backend_pid(),
+              'group_id','${escapedGroup}',
+              'lock_kind','production-group-advisory-xact-lock',
+              'gate_kind','session-holder'
+            )
+        WHERE fixture_id=v_fixture;
+        LOOP
+          IF EXISTS (SELECT 1 FROM phase5_7.barriers WHERE fixture_id=v_fixture AND released=true) THEN
+            PERFORM pg_advisory_unlock(hashtextextended('${escapedGroup}'::text, 0));
+            RETURN;
+          END IF;
+          IF clock_timestamp() >= v_deadline THEN
+            UPDATE phase5_7.barriers
+            SET timed_out=true
+            WHERE fixture_id=v_fixture;
+            PERFORM pg_advisory_unlock(hashtextextended('${escapedGroup}'::text, 0));
+            RETURN;
+          END IF;
+          PERFORM pg_sleep(0.05);
+        END LOOP;
+      END
+      $gate$;
+    `;
+    return this.psql.session({ applicationName, sql, timeoutMs: 180_000 });
+  }
+
+  async release(fixtureId) {
+    const escaped = String(fixtureId).replaceAll("'", "''");
+    const result = await this.psql.query(
+      `UPDATE phase5_7.barriers SET released=true WHERE fixture_id='${escaped}'`,
+    );
+    if (result.exitCode !== 0) throw new Error(`Could not release barrier ${fixtureId}`);
+  }
+
+  async getGate(fixtureId) {
+    const escaped = String(fixtureId).replaceAll("'", "''");
+    const result = await this.psql.query(`
+      SELECT gate_key::text||'|'||released::text||'|'||timed_out::text||'|'||reached::text||'|'||COALESCE(evidence::text,'{}')
+      FROM phase5_7.barriers
+      WHERE fixture_id='${escaped}'
+    `);
+    if (result.exitCode !== 0) throw new Error(`Could not read gate ${fixtureId}`);
+    return result.stdout.trim();
+  }
+
+  async waitUntilReached(fixtureId, workerApplicationName, holderApplicationName, timeoutMs = 30_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const gateText = await this.getGate(fixtureId);
+      if (!gateText) return false;
+      const [gateKey, released, timedOut, reached] = gateText.split('|');
+      if (timedOut === 'true' || released === 'true') return false;
+      const evidence = await this.exactGateEvidence(
+        fixtureId,
+        workerApplicationName,
+        holderApplicationName,
+        gateKey,
+      );
+      if (evidence?.valid) {
+        await this.psql.query(`
+          UPDATE phase5_7.barriers
+          SET reached=true,
+              reached_at=clock_timestamp(),
+              evidence=x.evidence::jsonb
+          FROM (SELECT '${JSON.stringify(evidence).replaceAll("'", "''")}'::text AS evidence) x
+          WHERE fixture_id='${String(fixtureId).replaceAll("'", "''")}'
+        `);
+        return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return false;
+  }
+
+  async waitForWorkerApplication(applicationName, timeoutMs = 30_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const result = await this.psql.query(`
+        SELECT pid::text||'|'||COALESCE(wait_event_type,'')||'|'||COALESCE(wait_event,'')||'|'||COALESCE(pg_blocking_pids(pid)::text,'{}')
+        FROM pg_stat_activity
+        WHERE application_name='${String(applicationName).replaceAll("'", "''")}'
+        LIMIT 1
+      `);
+      if (result.exitCode === 0 && result.stdout.trim()) return result.stdout.trim();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return null;
+  }
+
+  async exactAdvisoryEvidence(applicationNames, groupId) {
+    const names = applicationNames.map((name) => `'${String(name).replaceAll("'", "''")}'`).join(',');
+    const sql = `
+      WITH k AS (SELECT hashtextextended('${String(groupId).replaceAll("'", "''")}'::text,0) AS key)
+      SELECT json_agg(row_to_json(q))::text
+      FROM (
+        SELECT a.pid,a.application_name,a.wait_event_type,a.wait_event,
+               pg_blocking_pids(a.pid) AS blockers,
+               l.locktype,l.mode,l.granted,l.classid,l.objid,l.objsubid
+        FROM pg_stat_activity a
+        JOIN pg_locks l ON l.pid=a.pid
+        CROSS JOIN k
+        WHERE a.application_name IN (${names})
+          AND l.locktype='advisory'
+          AND l.classid=(k.key>>32)::oid
+          AND l.objid=(k.key & 4294967295)::oid
+          AND l.objsubid=2
+        ORDER BY a.application_name,l.pid
+      ) q
+    `;
+    const result = await this.psql.query(sql);
+    return result.exitCode === 0 ? result.stdout.trim() : null;
+  }
+
+  async validateExactAdvisoryBlocker(waiterApplicationName, holderApplicationName, groupId) {
+    const names = [waiterApplicationName, holderApplicationName]
+      .map((name) => `'${String(name).replaceAll("'", "''")}'`)
+      .join(',');
+    const escapedGroup = String(groupId).replaceAll("'", "''");
+    const result = await this.psql.query(`
+      WITH k AS (
+        SELECT hashtextextended('${escapedGroup}'::text,0) AS key
+      ),
+      workers AS (
+        SELECT a.pid,a.application_name,a.wait_event_type,a.wait_event,
+               pg_blocking_pids(a.pid) AS blockers,
+               l.mode,l.granted,l.locktype,l.classid,l.objid,l.objsubid
+        FROM pg_stat_activity a
+        JOIN pg_locks l ON l.pid=a.pid
+        CROSS JOIN k
+        WHERE a.application_name IN (${names})
+          AND l.locktype='advisory'
+          AND l.classid=(k.key>>32)::oid
+          AND l.objid=(k.key & 4294967295)::oid
+          AND l.objsubid=2
+      )
+      SELECT json_agg(row_to_json(w) ORDER BY w.application_name)::text
+      FROM workers w
+    `);
+    if (result.exitCode !== 0 || !result.stdout.trim()) return null;
+    let rows;
+    try {
+      rows = JSON.parse(result.stdout.trim());
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(rows)) return null;
+    const holder = rows.find((row) =>
+      row.application_name === holderApplicationName
+      && row.granted === true
+      && row.wait_event_type == null,
+    );
+    const waiter = rows.find((row) =>
+      row.application_name === waiterApplicationName
+      && row.granted === false
+      && row.wait_event_type === 'Lock'
+      && row.wait_event === 'advisory',
+    );
+    if (!holder || !waiter) return null;
+    if (!Array.isArray(waiter.blockers) || waiter.blockers.length !== 1) return null;
+    if (waiter.blockers[0] !== holder.pid) return null;
+    return { valid: true, holder, waiter };
+  }
+
+  async exactIdempotencyClaimEvidence(applicationName, operationName, key, userId) {
+    const escapedName = String(applicationName).replaceAll("'", "''");
+    const escapedOperation = String(operationName).replaceAll("'", "''");
+    const escapedKey = String(key).replaceAll("'", "''");
+    const escapedUser = String(userId).replaceAll("'", "''");
+    const result = await this.psql.query(`
+      SELECT json_build_object(
+        'worker',(SELECT json_build_object(
+          'pid',a.pid,
+          'application_name',a.application_name,
+          'wait_event_type',a.wait_event_type,
+          'wait_event',a.wait_event,
+          'blockers',pg_blocking_pids(a.pid)
+        ) FROM pg_stat_activity a
+         WHERE a.application_name='${escapedName}'
+         LIMIT 1),
+        'claim',(SELECT json_build_object(
+          'id',c.id,
+          'user_id',c.user_id,
+          'operation_name',c.operation_name,
+          'key',c.key,
+          'status',c.status
+        ) FROM private.idempotency_claims c
+         WHERE c.user_id='${escapedUser}'::uuid
+           AND c.operation_name='${escapedOperation}'
+           AND c.key='${escapedKey}'
+         LIMIT 1),
+        'claim_lock',(SELECT json_agg(row_to_json(l))
+          FROM pg_locks l
+          WHERE l.locktype='transactionid'
+            AND l.pid=(SELECT pid FROM pg_stat_activity
+                       WHERE application_name='${escapedName}' LIMIT 1))
+      )::text
+    `);
+    if (result.exitCode !== 0 || !result.stdout.trim()) return null;
+    try {
+      return JSON.parse(result.stdout.trim());
+    } catch {
+      return null;
+    }
+  }
+
+  async waitForIdempotencyClaimAndGroupWait(fixtureId, applicationName, holderApplicationName, groupId, userId, timeoutMs = 30_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const claim = await this.exactIdempotencyClaimEvidence(
+        applicationName,
+        'rpc_report_payment',
+        fixtureId,
+        userId,
+      );
+      if (claim?.claim && claim.claim.status === 'IN_PROGRESS') {
+        const lock = await this.validateExactAdvisoryBlocker(
+          applicationName,
+          holderApplicationName,
+          groupId,
+        );
+        if (lock?.valid) return { valid: true, claim, lock };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return null;
+  }
+
+  async exactGateEvidence(fixtureId, workerApplicationName, holderApplicationName, gateKey) {
+    const escapedFixture = String(fixtureId).replaceAll("'", "''");
+    const escapedWorker = String(workerApplicationName).replaceAll("'", "''");
+    const escapedHolder = String(holderApplicationName).replaceAll("'", "''");
+    const result = await this.psql.query(`
+      WITH gate AS (
+        SELECT ${gateKey}::bigint AS key
+      ),
+      holder AS (
+        SELECT a.pid,a.application_name,l.mode,l.granted,l.locktype,l.classid,l.objid,l.objsubid
+        FROM pg_stat_activity a
+        JOIN pg_locks l ON l.pid=a.pid
+        CROSS JOIN gate
+        WHERE a.application_name='${escapedHolder}'
+          AND l.locktype='advisory'
+          AND l.granted=true
+          AND l.classid=(gate.key::numeric>>32)::oid
+          AND l.objid=(gate.key & 4294967295)::oid
+          AND l.objsubid=1
+      ),
+      worker AS (
+        SELECT a.pid,a.application_name,a.wait_event_type,a.wait_event,
+               pg_blocking_pids(a.pid) AS blockers,
+               l.mode,l.granted,l.locktype,l.classid,l.objid,l.objsubid
+        FROM pg_stat_activity a
+        JOIN pg_locks l ON l.pid=a.pid
+        CROSS JOIN gate
+        WHERE a.application_name='${escapedWorker}'
+          AND l.locktype='advisory'
+          AND l.granted=false
+          AND l.classid=(gate.key::numeric>>32)::oid
+          AND l.objid=(gate.key & 4294967295)::oid
+          AND l.objsubid=1
+      )
+      SELECT json_build_object(
+        'fixture_id','${escapedFixture}',
+        'gate_key','${gateKey}',
+        'holder',(SELECT json_agg(row_to_json(h)) FROM holder h),
+        'worker',(SELECT json_agg(row_to_json(w)) FROM worker w)
+      )::text
+    `);
+    if (result.exitCode !== 0 || !result.stdout.trim()) return null;
+    let evidence;
+    try {
+      evidence = JSON.parse(result.stdout.trim());
+    } catch {
+      return null;
+    }
+    const holders = evidence.holder ?? [];
+    const workers = evidence.worker ?? [];
+    if (holders.length !== 1 || workers.length !== 1) return { valid: false, evidence };
+    const holder = holders[0];
+    const worker = workers[0];
+    if (worker.blockers.length !== 1 || worker.blockers[0] !== holder.pid) {
+      return { valid: false, evidence };
+    }
+    if (worker.wait_event !== 'advisory') {
+      return { valid: false, evidence };
+    }
+    return { valid: true, evidence };
+  }
+
+  async remove() {
+    const sql = `
+      DROP TRIGGER IF EXISTS p57_settlement_insert_barrier ON public.settlements;
+      DROP TRIGGER IF EXISTS p57_settlement_update_barrier ON public.settlements;
+      DROP TRIGGER IF EXISTS p57_ledger_failure ON public.ledger_entries;
+      DROP FUNCTION IF EXISTS phase5_7.trg_settlement_insert_barrier();
+      DROP FUNCTION IF EXISTS phase5_7.trg_settlement_update_barrier();
+      DROP FUNCTION IF EXISTS phase5_7.trg_ledger_failure();
+      DELETE FROM phase5_7.barriers;
+    `;
+    const result = await this.psql.query(sql);
+    if (result.exitCode !== 0) throw new Error(`Barrier instrumentation removal failed: ${result.error ?? result.stderr}`);
+    const absent = await this.psql.query(`
+      SELECT json_build_object(
+        'triggers',(SELECT count(*) FROM pg_trigger
+          WHERE tgname IN (
+            'p57_settlement_insert_barrier',
+            'p57_settlement_update_barrier',
+            'p57_ledger_failure'
+          )),
+        'barrier_rows',(SELECT count(*) FROM phase5_7.barriers)
+      )::text
+    `);
+    if (absent.exitCode !== 0) throw new Error(`Barrier removal could not be verified`);
+    let counts;
+    try {
+      counts = JSON.parse(absent.stdout.trim());
+    } catch {
+      throw new Error(`Barrier removal verification returned ambiguous data`);
+    }
+    if (counts.triggers !== 0 || counts.barrier_rows !== 0) {
+      throw new Error(`Barrier instrumentation remains after removal`);
+    }
+  }
+}

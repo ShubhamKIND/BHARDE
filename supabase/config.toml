@@ -1,0 +1,49 @@
+# BHARDE. — Local Supabase Project Configuration (Phase 5.2 / Phase 5.4 Wave 1B.2)
+# Contains no secrets or hosted project credentials.
+
+project_id = "bharde-local"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[auth]
+enabled = true
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["http://localhost:5173/**", "http://127.0.0.1:5173/**"]
+jwt_expiry = 3600
+enable_signup = true
+enable_manual_linking = true
+
+[auth.sms]
+enabled = true
+enable_confirmations = true
+template = "Your code is {{ .Code }}"
+
+[auth.sms.twilio]
+# Placeholder credentials required by local CLI to enable phone provider
+enabled = true
+account_sid = "placeholder_twilio_account_sid"
+message_service_sid = "placeholder_twilio_message_service_sid"
+auth_token = "placeholder_twilio_auth_token"
+
+[auth.sms.test_otp]
+# Local fixed test OTPs for phone verification testing (local-only, never push to hosted)
+"919876543210" = "123456"
+"919876543211" = "123456"
+
+[auth.hook.before_user_created]
+enabled = true
+uri = "pg-functions://postgres/public/hook_before_user_created"
+
+[auth.external.google]
+enabled = true
+client_id = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
+skip_nonce_check = false
