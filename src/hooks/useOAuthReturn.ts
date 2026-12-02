@@ -1,29 +1,27 @@
 /**
- * BHARDE Phase 5.4 — OAuth Return Handler Hook
+ * BHARDE — OAuth Return Handler Hook
  *
- * Handles the browser return from a Google OAuth identity-linking flow
- * (triggered by supabase.auth.linkIdentity) at the top-level App shell so
- * it works regardless of which tab (Home, Profile, etc.) is active after
- * a full-page redirect.
+ * Handles the browser return from Google OAuth primary sign-in
+ * (triggered by supabase.auth.signInWithOAuth) and optional secondary account
+ * linking (triggered by supabase.auth.linkIdentity) at the top-level App shell.
  *
  * Design & Security Guarantees:
  * - Waits until AuthContext finishes session restoration (isAuthLoading === false)
  *   so it never races Supabase's detectSessionInUrl callback processing.
- * - Uses sessionStorage (userId + timestamp only, never tokens) to persist the
- *   pre-redirect phone user ID across the full-page OAuth redirect.
- * - Does NOT require `provider=google` in the redirect URL (Supabase GoTrue
- *   returns `?code=...`, `#access_token=...`, or `?error=...` / `#error=...`).
+ * - Uses sessionStorage (marker/userId + timestamp only, never tokens) across
+ *   OAuth redirects.
  * - Strips only OAuth-specific parameters from query string and hash,
  *   preserving unrelated query parameters and unrelated URL hashes.
- * - Verifies that the restored user ID matches the pre-redirect user ID and
- *   confirms the Google identity via getUserIdentities().
- * - Never calls signInWithOAuth(), never merges accounts, and never logs tokens.
+ * - Verifies that the restored user ID matches the pre-redirect user ID on
+ *   linking flows and confirms the Google identity via getUserIdentities().
+ * - Never logs tokens and never uses wildcard ('*') postMessage targets.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 
 const PENDING_LINK_STORAGE_KEY = 'bharde_pending_google_link';
+const PENDING_SIGNIN_STORAGE_KEY = 'bharde_pending_google_signin';
 const PENDING_LINK_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
 const OAUTH_SEARCH_KEYS = [
@@ -34,6 +32,7 @@ const OAUTH_SEARCH_KEYS = [
   'state',
   'flow_id',
   'provider',
+  'sb_flow_id',
 ];
 
 const OAUTH_HASH_KEYS = [
@@ -55,6 +54,10 @@ export interface PendingGoogleLink {
   readonly startedAt: number;
 }
 
+export interface PendingGoogleSignIn {
+  readonly startedAt: number;
+}
+
 export interface OAuthReturnNotice {
   readonly type: 'success' | 'error';
   readonly message: string;
@@ -70,6 +73,47 @@ export interface UseOAuthReturnOptions {
 export interface UseOAuthReturnResult {
   readonly notice: OAuthReturnNotice | null;
   readonly dismissNotice: () => void;
+}
+
+/** Persists a marker in sessionStorage before signInWithOAuth({ provider: 'google' }). */
+export function markPendingGoogleSignIn(): void {
+  try {
+    const payload: PendingGoogleSignIn = {
+      startedAt: Date.now(),
+    };
+    window.sessionStorage.setItem(PENDING_SIGNIN_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage errors (e.g. private browsing restrictions)
+  }
+}
+
+/** Clears any pending Google sign-in marker from sessionStorage. */
+export function clearPendingGoogleSignIn(): void {
+  try {
+    window.sessionStorage.removeItem(PENDING_SIGNIN_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/** Reads and validates a pending Google sign-in marker without removing it. */
+function readPendingGoogleSignIn(): PendingGoogleSignIn | null {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_SIGNIN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingGoogleSignIn>;
+    if (typeof parsed.startedAt !== 'number') {
+      return null;
+    }
+    if (Date.now() - parsed.startedAt > PENDING_LINK_TTL_MS) {
+      return null;
+    }
+    return {
+      startedAt: parsed.startedAt,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** Persists the pre-redirect phone user ID in sessionStorage before linkIdentity(). */
@@ -193,7 +237,7 @@ function stripOAuthParamsFromUrl(): void {
   window.history.replaceState(window.history.state, '', nextUrl);
 }
 
-function mapOAuthErrorMessage(
+function mapOAuthLinkErrorMessage(
   error: string | null,
   errorDescription: string | null,
   errorCode: string | null,
@@ -209,6 +253,31 @@ function mapOAuthErrorMessage(
     );
   }
   return 'Could not link Google account. Please try again.';
+}
+
+function mapOAuthSignInErrorMessage(
+  error: string | null,
+  errorDescription: string | null,
+  errorCode: string | null,
+): string {
+  const combined = `${error ?? ''} ${errorDescription ?? ''} ${errorCode ?? ''}`.toLowerCase();
+  if (error === 'access_denied' || combined.includes('access_denied')) {
+    return 'Google sign-in was cancelled.';
+  }
+  if (
+    combined.includes('provider is not enabled') ||
+    combined.includes('unsupported provider') ||
+    combined.includes('validation_failed')
+  ) {
+    return 'Google sign-in is not enabled on the Supabase project yet.';
+  }
+  if (combined.includes('only permitted via phone') || combined.includes('hook')) {
+    return 'New Google sign-ups are blocked by a Supabase Auth hook (hook_before_user_created). Update or disable that hook in Supabase Authentication settings.';
+  }
+  if (combined.includes('signup') && combined.includes('disabled')) {
+    return 'Sign-up is currently disabled. Please contact support.';
+  }
+  return 'Google sign-in failed. Please try again.';
 }
 
 /**
@@ -232,22 +301,51 @@ export function useOAuthReturn({
       return;
     }
 
-    const pending = readPendingGoogleLink();
+    const pendingLink = readPendingGoogleLink();
+    const pendingSignIn = readPendingGoogleSignIn();
     const urlOAuth = parseOAuthUrlParams();
     const hasOAuthError = Boolean(
       urlOAuth.error || urlOAuth.errorDescription || urlOAuth.errorCode,
     );
+    const hasOpener = (() => {
+      try {
+        return Boolean(window.opener && window.opener !== window);
+      } catch {
+        return false;
+      }
+    })();
+    const isPopupSignIn =
+      hasOpener &&
+      !pendingLink &&
+      window.name !== 'bharde_google_link' &&
+      (urlOAuth.hasOAuthParams || window.name === 'bharde_google_oauth');
+    const isPopupLink =
+      hasOpener &&
+      (window.name === 'bharde_google_link' || Boolean(pendingLink));
 
-    // Nothing to process if neither a pending link nor an OAuth error is present
-    if (!pending && !hasOAuthError) {
+    // Nothing to process if neither a pending OAuth flow nor OAuth params/errors exist
+    if (
+      !pendingLink &&
+      !pendingSignIn &&
+      !hasOAuthError &&
+      !urlOAuth.hasOAuthParams &&
+      !isPopupSignIn &&
+      !isPopupLink
+    ) {
       return;
     }
 
     processedRef.current = true;
     clearPendingGoogleLink();
+    clearPendingGoogleSignIn();
     if (urlOAuth.hasOAuthParams) {
       stripOAuthParamsFromUrl();
     }
+
+    // Determine whether this return belongs to primary sign-in or secondary account linking
+    const isSignInFlow =
+      !isPopupLink &&
+      (Boolean(pendingSignIn) || isPopupSignIn || (!pendingLink && !currentUserId));
 
     let cancelled = false;
 
@@ -256,33 +354,108 @@ export function useOAuthReturn({
       await Promise.resolve();
       if (cancelled) return;
 
+      const notifyOpener = (payload: Record<string, unknown>) => {
+        try {
+          if (window.opener && window.opener !== window) {
+            const currentOrigin = window.location.origin;
+            const currentUrl = parseHttpOrigin(currentOrigin);
+            const targetOrigins =
+              currentUrl && !isLocalHostname(currentUrl.hostname)
+                ? Array.from(new Set([currentOrigin, ...KNOWN_DEPLOYED_OAUTH_ORIGINS]))
+                : [currentOrigin];
+            for (const targetOrigin of targetOrigins) {
+              window.opener.postMessage(payload, targetOrigin);
+            }
+            window.close();
+            return true;
+          }
+        } catch {
+          // Cross-origin opener or blocked close; fall back to normal UI rendering
+        }
+        return false;
+      };
+
       if (hasOAuthError) {
+        const message = isSignInFlow
+          ? mapOAuthSignInErrorMessage(
+              urlOAuth.error,
+              urlOAuth.errorDescription,
+              urlOAuth.errorCode,
+            )
+          : mapOAuthLinkErrorMessage(
+              urlOAuth.error,
+              urlOAuth.errorDescription,
+              urlOAuth.errorCode,
+            );
+        if (isSignInFlow && notifyOpener({ type: 'BHARDE_OAUTH_ERROR', message })) {
+          return;
+        }
+        if (!isSignInFlow && isPopupLink && notifyOpener({ type: 'BHARDE_OAUTH_LINK_ERROR', message })) {
+          return;
+        }
         setNotice({
           type: 'error',
-          message: mapOAuthErrorMessage(
-            urlOAuth.error,
-            urlOAuth.errorDescription,
-            urlOAuth.errorCode,
-          ),
+          message,
         });
+        return;
+      }
+
+      if (isSignInFlow) {
+        if (!currentUserId) {
+          if (pendingSignIn) {
+            const message = 'Could not complete Google sign-in. Please try again.';
+            if (notifyOpener({ type: 'BHARDE_OAUTH_ERROR', message })) {
+              return;
+            }
+            setNotice({
+              type: 'error',
+              message,
+            });
+          }
+          return;
+        }
+        // Sign-in succeeded; if running inside an OAuth popup, sync session back to opener
+        if (window.opener && window.opener !== window && typeof supabase.auth.getSession === 'function') {
+          try {
+            const { data } = await supabase.auth.getSession();
+            const activeSession = data?.session;
+            if (activeSession?.access_token && activeSession?.refresh_token) {
+              notifyOpener({
+                type: 'BHARDE_OAUTH_SESSION',
+                access_token: activeSession.access_token,
+                refresh_token: activeSession.refresh_token,
+              });
+            }
+          } catch {
+            // Leave popup signed in as fallback
+          }
+        }
         return;
       }
 
       if (!currentUserId) {
+        const message =
+          'Your session expired during Google account linking. Please sign in again.';
+        if (isPopupLink && notifyOpener({ type: 'BHARDE_OAUTH_LINK_ERROR', message })) {
+          return;
+        }
         setNotice({
           type: 'error',
-          message:
-            'Your session expired during Google account linking. Please sign in again.',
+          message,
         });
         return;
       }
 
-      if (pending && pending.expectedUserId !== currentUserId) {
+      if (pendingLink && pendingLink.expectedUserId !== currentUserId) {
+        const message =
+          'Identity verification failed: the returned session does not match your account. ' +
+          'No accounts were merged.';
+        if (isPopupLink && notifyOpener({ type: 'BHARDE_OAUTH_LINK_ERROR', message })) {
+          return;
+        }
         setNotice({
           type: 'error',
-          message:
-            'Identity verification failed: the returned session does not match your account. ' +
-            'No accounts were merged.',
+          message,
         });
         return;
       }
@@ -292,19 +465,33 @@ export function useOAuthReturn({
         if (cancelled) return;
 
         if (error) {
+          const message =
+            'Could not verify linked Google account. Please check your Profile tab.';
+          if (isPopupLink && notifyOpener({ type: 'BHARDE_OAUTH_LINK_ERROR', message })) {
+            return;
+          }
           setNotice({
             type: 'error',
-            message: 'Could not verify linked Google account. Please check your Profile tab.',
+            message,
           });
           return;
         }
 
         const hasGoogle = (data?.identities ?? []).some((id) => id.provider === 'google');
         if (!hasGoogle) {
+          const message =
+            'Google account was not linked. Please try again from your Profile.';
+          if (isPopupLink && notifyOpener({ type: 'BHARDE_OAUTH_LINK_ERROR', message })) {
+            return;
+          }
           setNotice({
             type: 'error',
-            message: 'Google account was not linked. Please try again from your Profile.',
+            message,
           });
+          return;
+        }
+
+        if (isPopupLink && notifyOpener({ type: 'BHARDE_OAUTH_LINKED' })) {
           return;
         }
 
@@ -314,9 +501,14 @@ export function useOAuthReturn({
         });
       } catch {
         if (cancelled) return;
+        const message =
+          'Could not verify linked Google account. Please check your Profile tab.';
+        if (isPopupLink && notifyOpener({ type: 'BHARDE_OAUTH_LINK_ERROR', message })) {
+          return;
+        }
         setNotice({
           type: 'error',
-          message: 'Could not verify linked Google account. Please check your Profile tab.',
+          message,
         });
       }
     }
@@ -331,9 +523,74 @@ export function useOAuthReturn({
   return { notice, dismissNotice };
 }
 
+export const SUPABASE_OAUTH_CALLBACK_URL =
+  'https://kofhqrljewzcplsmetdn.supabase.co/auth/v1/callback';
+
+export const KNOWN_DEPLOYED_OAUTH_ORIGINS = [
+  'https://ais-dev-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+  'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+] as const;
+
+export function isLocalHostname(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase();
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '0.0.0.0' ||
+    normalized === '::1' ||
+    normalized === '[::1]'
+  );
+}
+
+function parseHttpOrigin(rawUrl: string | undefined): URL | null {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed || trimmed === 'null') {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Builds the redirectTo URL for linkIdentity.
+ * Builds the redirectTo URL for OAuth signInWithOAuth and linkIdentity.
+ *
+ * Safeguards:
+ * - Reads import.meta.env.VITE_PUBLIC_APP_URL and validates it as a clean HTTP(S) origin.
+ * - Rejects malformed non-empty VITE_PUBLIC_APP_URL overrides instead of silently falling back.
+ * - Rejects a localhost VITE_PUBLIC_APP_URL override whenever the app is running
+ *   on a non-localhost origin so production/preview logins never bounce to localhost.
+ * - Preserves localhost only when intentionally running on localhost for local development.
  */
 export function buildOAuthRedirectUrl(): string {
-  return window.location.origin;
+  const locationOrigin = parseHttpOrigin(window.location.origin);
+  const rawConfiguredUrl = import.meta.env.VITE_PUBLIC_APP_URL?.trim();
+
+  if (rawConfiguredUrl) {
+    const configuredOrigin = parseHttpOrigin(rawConfiguredUrl);
+    if (!configuredOrigin) {
+      throw new Error(
+        'Invalid VITE_PUBLIC_APP_URL configuration for Google sign-in redirect.',
+      );
+    }
+    const runningOnDeployedHost =
+      locationOrigin !== null && !isLocalHostname(locationOrigin.hostname);
+    if (!runningOnDeployedHost || !isLocalHostname(configuredOrigin.hostname)) {
+      return configuredOrigin.origin;
+    }
+  }
+
+  if (locationOrigin) {
+    return locationOrigin.origin;
+  }
+
+  throw new Error(
+    'Unable to determine a valid application origin for Google sign-in redirect.',
+  );
 }

@@ -1,0 +1,204 @@
+/**
+ * BHARDE V1 — UPI Validation, QR File Security & Intent URI Helpers
+ *
+ * Pure functions with zero network or storage dependencies.
+ * All currency conversion uses integer paise arithmetic only.
+ */
+
+export const MAX_QR_FILE_BYTES = 2 * 1024 * 1024; // 2 MiB
+export const ALLOWED_QR_MIME_TYPES = ['image/png', 'image/jpeg', 'image/jpg'] as const;
+export const ALLOWED_QR_EXTENSIONS = ['png', 'jpg', 'jpeg'] as const;
+
+export type AllowedQrExtension = (typeof ALLOWED_QR_EXTENSIONS)[number];
+
+export type UpiIdValidationResult =
+  | { readonly valid: true; readonly normalized: string }
+  | { readonly valid: false; readonly error: string };
+
+export type QrFileValidationResult =
+  | { readonly valid: true; readonly extension: AllowedQrExtension; readonly contentType: string }
+  | { readonly valid: false; readonly error: string };
+
+const UPI_LOCAL_PART_RE = /^[a-z0-9._-]{2,64}$/;
+const UPI_HANDLE_RE = /^[a-z0-9][a-z0-9-]{0,33}[a-z0-9]$/;
+
+/**
+ * Validates and normalizes an Indian UPI ID (VPA), neutral across any provider/bank.
+ */
+export function validateUpiId(raw: string): UpiIdValidationResult {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: false, error: 'Please enter a UPI ID.' };
+  }
+  if (/\s/.test(trimmed)) {
+    return { valid: false, error: 'UPI ID cannot contain spaces.' };
+  }
+
+  const normalized = trimmed.toLowerCase();
+  if (normalized.length < 5 || normalized.length > 100) {
+    return { valid: false, error: 'UPI ID must be between 5 and 100 characters.' };
+  }
+
+  const parts = normalized.split('@');
+  if (parts.length !== 2) {
+    return {
+      valid: false,
+      error: 'Enter a valid UPI ID with one @ symbol (e.g. name@okaxis).',
+    };
+  }
+
+  const [localPart, handlePart] = parts;
+  if (
+    !UPI_LOCAL_PART_RE.test(localPart) ||
+    localPart.startsWith('.') ||
+    localPart.endsWith('.') ||
+    localPart.includes('..')
+  ) {
+    return {
+      valid: false,
+      error: 'UPI username before @ contains invalid characters or dots.',
+    };
+  }
+
+  if (!UPI_HANDLE_RE.test(handlePart)) {
+    return {
+      valid: false,
+      error: 'UPI bank handle after @ must be at least 2 letters or digits.',
+    };
+  }
+
+  return { valid: true, normalized };
+}
+
+/**
+ * Validates QR image file extension, MIME type, and file size before upload.
+ */
+export function validateQrImageFile(file: File): QrFileValidationResult {
+  if (!file || file.size <= 0) {
+    return { valid: false, error: 'Selected image file is empty.' };
+  }
+
+  if (file.size > MAX_QR_FILE_BYTES) {
+    return {
+      valid: false,
+      error: 'QR code image must be 2 MB or smaller.',
+    };
+  }
+
+  const extRaw = file.name.split('.').pop()?.trim().toLowerCase() ?? '';
+  if (
+    extRaw !== 'png' &&
+    extRaw !== 'jpg' &&
+    extRaw !== 'jpeg'
+  ) {
+    return {
+      valid: false,
+      error: 'Only PNG, JPG, or JPEG QR code images are supported.',
+    };
+  }
+
+  const mime = (file.type ?? '').trim().toLowerCase();
+  if (
+    mime.length > 0 &&
+    !(ALLOWED_QR_MIME_TYPES as readonly string[]).includes(mime)
+  ) {
+    return {
+      valid: false,
+      error: 'Only PNG, JPG, or JPEG QR code images are supported.',
+    };
+  }
+
+  const contentType =
+    mime && (ALLOWED_QR_MIME_TYPES as readonly string[]).includes(mime)
+      ? mime === 'image/jpg'
+        ? 'image/jpeg'
+        : mime
+      : extRaw === 'png'
+        ? 'image/png'
+        : 'image/jpeg';
+
+  return {
+    valid: true,
+    extension: extRaw,
+    contentType,
+  };
+}
+
+/**
+ * Verifies image magic bytes (PNG or JPEG) so spoofed non-image files are rejected.
+ */
+export async function verifyQrImageMagicBytes(file: Blob): Promise<boolean> {
+  try {
+    const slice = file.slice(0, 8);
+    const buffer =
+      typeof slice.arrayBuffer === 'function'
+        ? await slice.arrayBuffer()
+        : await new Response(slice).arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    if (bytes.length < 3) return false;
+
+    const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    if (isJpeg) return true;
+
+    const isPng =
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a;
+    return isPng;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Converts integer paise to a UPI-compatible decimal string ("120.50")
+ * without floating-point arithmetic.
+ */
+export function paiseToUpiDecimalAmount(amountPaise: number): string {
+  if (!Number.isInteger(amountPaise) || amountPaise <= 0) {
+    throw new Error('Amount must be a positive integer in paise.');
+  }
+  const rupees = Math.floor(amountPaise / 100);
+  const paise = amountPaise % 100;
+  return `${rupees}.${String(paise).padStart(2, '0')}`;
+}
+
+export interface UpiIntentParams {
+  readonly upiId: string;
+  readonly payeeName: string;
+  readonly amountPaise: number;
+  readonly note?: string;
+}
+
+/**
+ * Builds a standard NPCI UPI deep-link URI (`upi://pay?...`).
+ * Uses `%20` percent-encoding rather than `+` for broad compatibility with Indian UPI apps.
+ */
+export function buildUpiIntentUri({
+  upiId,
+  payeeName,
+  amountPaise,
+  note,
+}: UpiIntentParams): string {
+  const validation = validateUpiId(upiId);
+  if (!validation.valid) {
+    throw new Error(validation.error);
+  }
+  const amountStr = paiseToUpiDecimalAmount(amountPaise);
+  const safeName = (payeeName.trim() || 'BHARDE Member').slice(0, 80);
+  const safeNote = (note?.trim() || 'BHARDE ride settlement').slice(0, 80);
+
+  return (
+    `upi://pay?pa=${encodeURIComponent(validation.normalized)}` +
+    `&pn=${encodeURIComponent(safeName)}` +
+    `&am=${amountStr}` +
+    `&cu=INR` +
+    `&tn=${encodeURIComponent(safeNote)}`
+  );
+}

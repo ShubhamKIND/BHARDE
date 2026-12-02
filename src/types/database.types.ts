@@ -1,4 +1,4 @@
-﻿
+
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[]
 
 export type Database = {
@@ -371,14 +371,14 @@ isOneToOne: false
                   ]
                 },"settlements": {
                   Row: {
-                    "amount_paise": number,"confirmation_idempotency_key": string,"created_at": string,"group_id": string,"id": string,"note": string | null,"payer_member_id": string,"payer_name_snapshot": string,"payment_method": string,"recipient_member_id": string,"recipient_name_snapshot": string,"reported_by_member_id": string,"request_idempotency_key": string,"resolved_at": string | null,"status": string
+                    "amount_paise": number,"confirmation_idempotency_key": string,"created_at": string,"group_id": string,"id": string,"note": string | null,"payer_member_id": string,"payer_name_snapshot": string,"payment_method": string,"recipient_member_id": string,"recipient_name_snapshot": string,"recipient_qr_path_snapshot": string | null,"recipient_upi_id_snapshot": string | null,"reported_by_member_id": string,"request_idempotency_key": string,"resolved_at": string | null,"status": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_paise": number,"confirmation_idempotency_key": string,"created_at"?: string,"group_id": string,"id"?: string,"note"?: string | null,"payer_member_id": string,"payer_name_snapshot": string,"payment_method": string,"recipient_member_id": string,"recipient_name_snapshot": string,"reported_by_member_id": string,"request_idempotency_key": string,"resolved_at"?: string | null,"status"?: string
+                    "amount_paise": number,"confirmation_idempotency_key": string,"created_at"?: string,"group_id": string,"id"?: string,"note"?: string | null,"payer_member_id": string,"payer_name_snapshot": string,"payment_method": string,"recipient_member_id": string,"recipient_name_snapshot": string,"recipient_qr_path_snapshot"?: string | null,"recipient_upi_id_snapshot"?: string | null,"reported_by_member_id": string,"request_idempotency_key": string,"resolved_at"?: string | null,"status"?: string
                   }
                   Update: {
-                    "amount_paise"?: number,"confirmation_idempotency_key"?: string,"created_at"?: string,"group_id"?: string,"id"?: string,"note"?: string | null,"payer_member_id"?: string,"payer_name_snapshot"?: string,"payment_method"?: string,"recipient_member_id"?: string,"recipient_name_snapshot"?: string,"reported_by_member_id"?: string,"request_idempotency_key"?: string,"resolved_at"?: string | null,"status"?: string
+                    "amount_paise"?: number,"confirmation_idempotency_key"?: string,"created_at"?: string,"group_id"?: string,"id"?: string,"note"?: string | null,"payer_member_id"?: string,"payer_name_snapshot"?: string,"payment_method"?: string,"recipient_member_id"?: string,"recipient_name_snapshot"?: string,"recipient_qr_path_snapshot"?: string | null,"recipient_upi_id_snapshot"?: string | null,"reported_by_member_id"?: string,"request_idempotency_key"?: string,"resolved_at"?: string | null,"status"?: string
                   }
                   Relationships: [
                     {
@@ -404,6 +404,26 @@ isOneToOne: false
       columns: ["group_id"]
 isOneToOne: false
       referencedRelation: "groups"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"user_payment_details": {
+                  Row: {
+                    "created_at": string,"updated_at": string,"upi_id": string | null,"upi_qr_path": string | null,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"updated_at"?: string,"upi_id"?: string | null,"upi_qr_path"?: string | null,"user_id": string
+                  }
+                  Update: {
+                    "created_at"?: string,"updated_at"?: string,"upi_id"?: string | null,"upi_qr_path"?: string | null,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "user_payment_details_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: true
+      referencedRelation: "profiles"
       referencedColumns: ["id"]
     }
                   ]
@@ -447,7 +467,7 @@ isOneToOne: false
 { Args: { "p_group_id": string,"p_idempotency_key": string,"p_target_member_id": string }; Returns: Json
                            },
 "rpc_report_payment":
-{ Args: { "p_allocations": Json,"p_amount_paise": number,"p_group_id": string,"p_idempotency_key"?: string,"p_note"?: string,"p_payment_method": string,"p_recipient_member_id": string }; Returns: Json
+{ Args: { "p_allocations": Json,"p_amount_paise": number,"p_group_id": string,"p_idempotency_key"?: string,"p_note"?: string,"p_payment_method": string,"p_recipient_member_id": string,"p_recipient_upi_id"?: string }; Returns: Json
                            },
 "rpc_report_refund":
 { Args: { "p_allocations": Json,"p_amount_paise": number,"p_idempotency_key"?: string,"p_note"?: string,"p_original_settlement_id": string }; Returns: Json

@@ -7,6 +7,7 @@
 
 import type { Profile } from '../../context/AuthContext';
 import { LinkedAccounts } from './LinkedAccounts';
+import { PaymentDetailsSection } from './PaymentDetailsSection';
 
 export interface ProfileScreenProps {
   readonly userId: string | null;
@@ -29,7 +30,7 @@ export function ProfileScreen({ userId, profile, onSignOut }: ProfileScreenProps
           Profile
         </h1>
         <p className="mt-2 max-w-lg text-sm leading-relaxed text-[var(--text-secondary)]">
-          Manage your display name, default UPI handle, commute preferences, and notification settings.
+          Manage your UPI payment details, QR code, and linked sign-in accounts.
         </p>
       </div>
 
@@ -45,6 +46,9 @@ export function ProfileScreen({ userId, profile, onSignOut }: ProfileScreenProps
         </div>
       )}
 
+      {/* UPI payment details (optional UPI ID & QR code) */}
+      <PaymentDetailsSection userId={userId} />
+
       {/* Linked accounts */}
       <LinkedAccounts userId={userId} />
 
@@ -53,7 +57,7 @@ export function ProfileScreen({ userId, profile, onSignOut }: ProfileScreenProps
         <button
           type="button"
           onClick={onSignOut}
-          className="inline-flex min-h-10 items-center justify-center rounded-[var(--radius-button)] border border-[var(--border-default)] bg-transparent px-5 py-2.5 text-sm font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
+          className="inline-flex min-h-12 items-center justify-center rounded-[var(--radius-button)] border border-[var(--border-default)] bg-transparent px-5 py-2.5 text-sm font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
         >
           Sign Out
         </button>

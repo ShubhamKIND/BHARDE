@@ -224,6 +224,7 @@ export type AppFinancialAction =
       readonly amountPaise: number;
       readonly paymentMethod: PaymentMethod;
       readonly note?: string;
+      readonly recipientUpiId?: string;
       readonly allocations?: ReadonlyArray<SettlementAllocation>;
       readonly nowIso?: string;
       readonly members?: ReadonlyArray<GroupMember>;
@@ -770,6 +771,7 @@ export function appFinancialReducer(
           amountPaise: action.amountPaise,
           paymentMethod: action.paymentMethod,
           note: action.note,
+          recipientUpiId: action.recipientUpiId,
           allocations: action.allocations,
         },
         currentGroupState,

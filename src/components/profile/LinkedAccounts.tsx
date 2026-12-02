@@ -85,10 +85,15 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
 
   // Prevent stale async updates after unmount
   const isMountedRef = useRef(true);
+  const popupCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (popupCleanupRef.current) {
+        popupCleanupRef.current();
+        popupCleanupRef.current = null;
+      }
     };
   }, []);
 
@@ -143,14 +148,134 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
       return;
     }
 
+    let redirectTo: string;
+    try {
+      redirectTo = buildOAuthRedirectUrl();
+    } catch {
+      setLinkMessage('Could not determine a valid return URL for Google account linking.');
+      setLinkMessageType('error');
+      return;
+    }
+
+    const isEmbeddedIframe = (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+
     setIsLinking(true);
     setLinkMessage(null);
     markPendingGoogleLink(userId);
 
     try {
+      if (isEmbeddedIframe) {
+        const { data, error } = await supabase.auth.linkIdentity({
+          provider: 'google',
+          options: { redirectTo, skipBrowserRedirect: true },
+        });
+
+        if (error || !data?.url) {
+          clearPendingGoogleLink();
+          if (!isMountedRef.current) return;
+          if (error?.message?.toLowerCase().includes('identity_already_exists')) {
+            setLinkMessage(
+              'This Google account is already linked to a different BHARDE account. ' +
+                'No accounts were merged.',
+            );
+          } else {
+            setLinkMessage('Could not start Google account linking. Please try again.');
+          }
+          setLinkMessageType('error');
+          setIsLinking(false);
+          return;
+        }
+
+        const parsedUrl = new URL(data.url);
+        if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+          clearPendingGoogleLink();
+          if (!isMountedRef.current) return;
+          setLinkMessage('Invalid OAuth redirect URL.');
+          setLinkMessageType('error');
+          setIsLinking(false);
+          return;
+        }
+
+        const popup = window.open(data.url, 'bharde_google_link', 'width=520,height=660');
+        if (!popup) {
+          clearPendingGoogleLink();
+          if (!isMountedRef.current) return;
+          setLinkMessage(
+            'Pop-up was blocked. Please allow pop-ups or open this app in a full browser tab to link Google.',
+          );
+          setLinkMessageType('error');
+          setIsLinking(false);
+          return;
+        }
+
+        let settled = false;
+        const cleanup = () => {
+          window.removeEventListener('message', onMessage);
+          clearInterval(pollTimer);
+          popupCleanupRef.current = null;
+        };
+
+        const finishPopupLink = async (linkedSuccess: boolean, errorMessage?: string) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          clearPendingGoogleLink();
+          if (!isMountedRef.current) return;
+          if (linkedSuccess) {
+            await loadIdentities();
+            if (!isMountedRef.current) return;
+            setLinkMessage('Google account linked successfully.');
+            setLinkMessageType('success');
+          } else if (errorMessage) {
+            setLinkMessage(errorMessage);
+            setLinkMessageType('error');
+          }
+          setIsLinking(false);
+        };
+
+        const redirectOrigin = new URL(redirectTo).origin;
+        const onMessage = (event: MessageEvent) => {
+          if (
+            event.origin !== window.location.origin &&
+            event.origin !== redirectOrigin
+          ) {
+            return;
+          }
+          if (event.source !== popup) return;
+          const payload = event.data as { type?: string; message?: unknown } | null;
+          if (!payload || typeof payload.type !== 'string') return;
+
+          if (payload.type === 'BHARDE_OAUTH_LINKED') {
+            void finishPopupLink(true);
+          } else if (payload.type === 'BHARDE_OAUTH_LINK_ERROR') {
+            const msg =
+              typeof payload.message === 'string' && payload.message.trim().length > 0
+                ? payload.message
+                : 'Could not link Google account. Please try again.';
+            void finishPopupLink(false, msg);
+          }
+        };
+
+        const pollTimer = setInterval(() => {
+          if (popup.closed) {
+            void finishPopupLink(false);
+          }
+        }, 500);
+
+        popupCleanupRef.current = cleanup;
+        window.addEventListener('message', onMessage);
+        return;
+      }
+
       const { error } = await supabase.auth.linkIdentity({
         provider: 'google',
-        options: { redirectTo: buildOAuthRedirectUrl() },
+        options: { redirectTo },
       });
 
       // If linkIdentity returns an error synchronously (before redirect),
@@ -182,7 +307,7 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
       setLinkMessageType('error');
       setIsLinking(false);
     }
-  }, [isLinking, userId]);
+  }, [isLinking, loadIdentities, userId]);
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
@@ -218,7 +343,7 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
 
       {identityStatus === 'ready' && (
         <ul className="space-y-3" aria-label="Linked identity providers">
-          {/* Phone — always the primary identity */}
+          {/* Phone (optional when signed in with Google) */}
           <li className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span
@@ -229,11 +354,19 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
               </span>
               <div>
                 <p className="text-sm font-medium text-[var(--text-primary)]">Phone</p>
-                <p className="text-xs text-[var(--text-secondary)]">Primary account</p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {isPhoneLinked
+                    ? isGoogleLinked
+                      ? 'Verified mobile number'
+                      : 'Primary account'
+                    : 'Optional · Not required'}
+                </p>
               </div>
             </div>
-            {isPhoneLinked && (
+            {isPhoneLinked ? (
               <span className="text-xs font-medium text-[var(--text-secondary)]">Linked</span>
+            ) : (
+              <span className="text-xs font-medium text-[var(--text-secondary)]">Optional</span>
             )}
           </li>
 
@@ -249,7 +382,11 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
               <div>
                 <p className="text-sm font-medium text-[var(--text-primary)]">Google</p>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  {isGoogleLinked ? 'Linked as secondary identity' : 'Not linked'}
+                  {isGoogleLinked
+                    ? isPhoneLinked
+                      ? 'Linked as secondary identity'
+                      : 'Primary sign-in account'
+                    : 'Not linked'}
                 </p>
               </div>
             </div>

@@ -2,9 +2,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-export const MIGRATION_VERSIONS = Array.from({ length: 10 }, (_, index) =>
-  `202611280000${String(index + 1).padStart(2, '0')}`,
-);
+export const MIGRATION_VERSIONS = [
+  ...Array.from({ length: 10 }, (_, index) =>
+    `202611280000${String(index + 1).padStart(2, '0')}`,
+  ),
+  '20261201000001',
+];
 
 export class MigrationRunner {
   constructor(docker, psql, repositoryRoot, evidence, approvedImageId) {

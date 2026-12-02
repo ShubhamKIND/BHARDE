@@ -1,0 +1,116 @@
+{
+  "runId": "5bc0d78cc8a0a7fc23625392c6a8b4e1",
+  "environment": "google-ai-studio-supabase-cloud",
+  "verdict": "NOT_VERIFIED",
+  "startedAt": "2026-12-01T18:47:12.395Z",
+  "finishedAt": "2026-12-01T18:47:13.801Z",
+  "capability": {
+    "nodeVersion": "v22.23.5",
+    "pgInstalled": true,
+    "localMigrationCount": 11,
+    "envSource": "ai-studio-dev-environ",
+    "hasConnectionUrl": true,
+    "hasApprovedRef": true,
+    "isolatedTestConfirmed": true
+  },
+  "target": {
+    "host": "aws-0-ap-south-1.pooler.supabase.com",
+    "port": 5432,
+    "database": "postgres",
+    "user": "postgres.kofhqrljewzcplsmetdn",
+    "projectRef": "kofhqrljewzcplsmetdn",
+    "sslMode": "require",
+    "sslEnabled": true,
+    "sslRejectUnauthorized": false,
+    "sslCustomCaProvided": false,
+    "passwordBracketed": true,
+    "passwordLooksLikePlaceholder": true
+  },
+  "preflight": null,
+  "stages": [
+    {
+      "name": "CAPABILITY_CHECK",
+      "at": "2026-12-01T18:47:12.396Z"
+    },
+    {
+      "name": "TARGET_VALIDATION",
+      "at": "2026-12-01T18:47:12.408Z"
+    },
+    {
+      "name": "PREFLIGHT",
+      "at": "2026-12-01T18:47:12.409Z"
+    }
+  ],
+  "records": [
+    {
+      "name": "local_migrations",
+      "at": "2026-12-01T18:47:12.407Z",
+      "value": [
+        {
+          "version": "20261128000001",
+          "file": "20261128000001_phase5_2_core_schema.sql",
+          "sha256": "5f010e0d650ea4c1e9c73e8a5c485d7551dacb54b292c4a35600030f4baa6b56"
+        },
+        {
+          "version": "20261128000002",
+          "file": "20261128000002_phase5_2_rls_and_helpers.sql",
+          "sha256": "4a3fdc8babde35f2102f4550906cda6f6328270625cbe225e1e0676a0083728e"
+        },
+        {
+          "version": "20261128000003",
+          "file": "20261128000003_phase5_2_integrity_remediation.sql",
+          "sha256": "39d4d3615fc3e78fb6ab328fab4694194a274727d38529fc0df33a3a498af6f2"
+        },
+        {
+          "version": "20261128000004",
+          "file": "20261128000004_phase5_3_1_schema_and_idempotency.sql",
+          "sha256": "5a2787e8a7743e9341a6bcdd8274f21f9cdc4eb9a2742f40b2945c3422fcba1c"
+        },
+        {
+          "version": "20261128000005",
+          "file": "20261128000005_phase5_3_1_rpcs.sql",
+          "sha256": "ea9efaf5d09c87ba337b20b791ec2935fef9a3b0ca55238a02d54e7a5135c117"
+        },
+        {
+          "version": "20261128000006",
+          "file": "20261128000006_phase5_3_2_remediation.sql",
+          "sha256": "86f89dca443a9d6c3421f9f0b8b1fc67d62ede154f0aa97d789cb0f2c9203da8"
+        },
+        {
+          "version": "20261128000007",
+          "file": "20261128000007_phase5_3_3_notification_rls.sql",
+          "sha256": "7565449cf502e59ac481e46fc0adcf4599bbe9ec6457ff90e43023768f5c8281"
+        },
+        {
+          "version": "20261128000008",
+          "file": "20261128000008_phase5_4_profile_provisioning.sql",
+          "sha256": "add2906e82b0131ed3fe4c5ede714b5ccc6e1bb1b023029c5f994fa5a68ac7c9"
+        },
+        {
+          "version": "20261128000009",
+          "file": "20261128000009_phase5_4_before_user_created_hook.sql",
+          "sha256": "2df52e7e166d3717b782b9b0410175a7559fafc52a3244057d7172e241a26ed8"
+        },
+        {
+          "version": "20261128000010",
+          "file": "20261128000010_phase5_5_1_invite_rpcs.sql",
+          "sha256": "8e51ca8b469dbd6df8b0a09563fd1daebe8d15e01bd6dac56bc95c523104c5f7"
+        },
+        {
+          "version": "20261201000001",
+          "file": "20261201000001_phase5_7_rpc_remediation.sql",
+          "sha256": "5e3aa3641129cb0955847ca7a05ae20231b8f4081510638080ee29f1d2e296b1"
+        }
+      ]
+    }
+  ],
+  "scenarios": {},
+  "boundaries": {},
+  "blockers": [
+    {
+      "stage": "EXECUTION",
+      "reason": "Supabase Cloud PostgreSQL authentication failed (SQLSTATE 28P01): password authentication failed for user \"postgres\" (URL password is wrapped in literal square brackets [...]; password matches a template placeholder pattern rather than an actual database password).",
+      "at": "2026-12-01T18:47:13.801Z"
+    }
+  ]
+}

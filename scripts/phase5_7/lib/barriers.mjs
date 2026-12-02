@@ -116,28 +116,33 @@ export class BarrierCoordinator {
     return gateKey;
   }
 
-  async startGateHolder(fixtureId, applicationName) {
+  async startGateHolder(fixtureId, applicationName, { timeoutSeconds = 90 } = {}) {
     const escaped = (value) => String(value).replaceAll("'", "''");
     const gate = await this.psql.query(
       `SELECT gate_key::text FROM phase5_7.barriers WHERE fixture_id='${escaped(fixtureId)}'`,
     );
     if (gate.exitCode !== 0 || !gate.stdout.trim()) throw new Error(`Missing gate key ${fixtureId}`);
     const gateKey = gate.stdout.trim();
+    const waitSeconds = Math.max(1, Number(timeoutSeconds) || 90);
+    // Step 1 & 2 commit independently before Step 3 polling loop so zero row locks are held
+    // on phase5_7.barriers while waiting for controller release.
+    const setupSql = [
+      `SELECT pg_advisory_lock(${gateKey});`,
+      `UPDATE phase5_7.barriers
+       SET reached=false, reached_at=clock_timestamp(),
+           evidence=jsonb_build_object(
+             'holder_pid',pg_backend_pid(),
+             'gate_key',${gateKey},
+             'gate_kind','test-only-session-advisory-lock'
+           )
+       WHERE fixture_id='${escaped(fixtureId)}';`,
+    ];
     const sql = `
       DO $gate$
       DECLARE
-        v_deadline timestamptz := clock_timestamp() + interval '90 seconds';
+        v_deadline timestamptz := clock_timestamp() + make_interval(secs => ${waitSeconds});
         v_fixture text := '${escaped(fixtureId)}';
       BEGIN
-        PERFORM pg_advisory_lock(${gateKey});
-        UPDATE phase5_7.barriers
-        SET reached=false, reached_at=clock_timestamp(),
-            evidence=jsonb_build_object(
-              'holder_pid',pg_backend_pid(),
-              'gate_key',${gateKey},
-              'gate_kind','test-only-session-advisory-lock'
-            )
-        WHERE fixture_id=v_fixture;
         LOOP
           IF EXISTS (SELECT 1 FROM phase5_7.barriers WHERE fixture_id=v_fixture AND released=true) THEN
             PERFORM pg_advisory_unlock(${gateKey});
@@ -155,28 +160,33 @@ export class BarrierCoordinator {
       END
       $gate$;
     `;
-    return this.psql.session({ applicationName, sql, timeoutMs: 180_000 });
+    return this.psql.session({ applicationName, setupSql, sql, timeoutMs: Math.max(180_000, (waitSeconds + 30) * 1000) });
   }
 
-  async startProductionLockHolder(fixtureId, applicationName, groupId) {
+  async startProductionLockHolder(fixtureId, applicationName, groupId, { timeoutSeconds = 90 } = {}) {
     const escapedFixture = String(fixtureId).replaceAll("'", "''");
     const escapedGroup = String(groupId).replaceAll("'", "''");
+    const waitSeconds = Math.max(1, Number(timeoutSeconds) || 90);
+    // Step 1 & 2 commit independently before Step 3 polling loop so zero row locks are held
+    // on phase5_7.barriers while waiting for controller release.
+    const setupSql = [
+      `SELECT pg_advisory_lock(hashtextextended('${escapedGroup}'::text, 0));`,
+      `UPDATE phase5_7.barriers
+       SET reached=true, reached_at=clock_timestamp(),
+           evidence=jsonb_build_object(
+             'holder_pid',pg_backend_pid(),
+             'group_id','${escapedGroup}',
+             'lock_kind','session-advisory-lock-on-production-group-key',
+             'gate_kind','session-holder'
+           )
+       WHERE fixture_id='${escapedFixture}';`,
+    ];
     const sql = `
       DO $gate$
       DECLARE
-        v_deadline timestamptz := clock_timestamp() + interval '90 seconds';
+        v_deadline timestamptz := clock_timestamp() + make_interval(secs => ${waitSeconds});
         v_fixture text := '${escapedFixture}';
       BEGIN
-        PERFORM pg_advisory_lock(hashtextextended('${escapedGroup}'::text, 0));
-        UPDATE phase5_7.barriers
-        SET reached=true, reached_at=clock_timestamp(),
-            evidence=jsonb_build_object(
-              'holder_pid',pg_backend_pid(),
-              'group_id','${escapedGroup}',
-              'lock_kind','session-advisory-lock-on-production-group-key',
-              'gate_kind','session-holder'
-            )
-        WHERE fixture_id=v_fixture;
         LOOP
           IF EXISTS (SELECT 1 FROM phase5_7.barriers WHERE fixture_id=v_fixture AND released=true) THEN
             PERFORM pg_advisory_unlock(hashtextextended('${escapedGroup}'::text, 0));
@@ -194,7 +204,7 @@ export class BarrierCoordinator {
       END
       $gate$;
     `;
-    return this.psql.session({ applicationName, sql, timeoutMs: 180_000 });
+    return this.psql.session({ applicationName, setupSql, sql, timeoutMs: Math.max(180_000, (waitSeconds + 30) * 1000) });
   }
 
   async release(fixtureId) {

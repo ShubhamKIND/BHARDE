@@ -1,0 +1,1313 @@
+{
+  "recoveredRunId": "747e6d7286ce3118ee41b712491f9af8",
+  "beforeDb": {
+    "capturedAt": "2026-12-01T19:08:18.666957+00:00",
+    "sessions": [
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "state": "active",
+        "xact_start": "2026-12-01T19:07:59.080068+00:00",
+        "wait_event_type": "Lock",
+        "wait_event": "advisory",
+        "blocking_pids": [
+          38925
+        ],
+        "query_prefix": "SELECT public.rpc_confirm_payment('32c17a54-a1fd-474c-98e6-a74c030c2aa2'::uuid, 'p57-D-confirm-1-747e6d7286ce3118ee41b712491f9af8');"
+      },
+      {
+        "pid": 38900,
+        "application_name": "bharde-p57-query",
+        "state": "active",
+        "xact_start": "2026-12-01T19:08:01.173071+00:00",
+        "wait_event_type": "Lock",
+        "wait_event": "transactionid",
+        "blocking_pids": [
+          38925
+        ],
+        "query_prefix": "\n          UPDATE phase5_7.barriers\n          SET reached=true,\n              reached_at=clock_timestamp(),\n              evidence=x.evidenc"
+      },
+      {
+        "pid": 38925,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-GATE",
+        "state": "active",
+        "xact_start": "2026-12-01T19:07:54.974863+00:00",
+        "wait_event_type": "Timeout",
+        "wait_event": "PgSleep",
+        "blocking_pids": [],
+        "query_prefix": "\n      DO $gate$\n      DECLARE\n        v_deadline timestamptz := clock_timestamp() + interval '90 seconds';\n        v_fixture text := 'p57-D"
+      }
+    ],
+    "locks": [
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "settlements_confirmation_idempotency_key_key",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "idx_settlement_allocations_debt_lookup",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "rides_idempotency_key_key",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "rides_idempotency_key_key",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "private.idempotency_claims",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "settlement_allocations",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "settlement_allocations",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "uq_rides_id_group",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "uq_rides_id_group",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "rides_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "rides_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.idx_users_last_sign_in_at_desc",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "settlements_confirmation_idempotency_key_key",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "settlements_confirmation_idempotency_key_key",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.users_is_anonymous_idx",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.users_phone_key",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.users_email_partial_key",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.reauthentication_token_idx",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.email_change_token_new_idx",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.email_change_token_current_idx",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.recovery_token_idx",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.confirmation_token_idx",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.users_instance_id_email_idx",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.users_instance_id_idx",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.users_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.users",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "private.idx_idempotency_claims_committed_at",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "private.uq_idempotency_claims_scope",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "private.idempotency_claims_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "private.idempotency_claims",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "virtualxid",
+        "mode": "ExclusiveLock",
+        "granted": true,
+        "relation": null,
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "uq_group_members_id_group_user",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "idx_rides_group_ride_at",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "idx_rides_group_ride_at",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "uq_settlement_allocations_full",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "uq_settlement_allocations_full",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.idx_users_email",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.idx_users_created_at_desc",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "group_members",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "uq_group_members_id_group",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "private.idempotency_claims_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "uq_settlements_id_group_parties",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "uq_settlements_id_group_parties",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "uq_settlements_id_group_parties",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "group_members_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "uq_settlements_id_group",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "uq_settlements_id_group",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "uq_settlements_id_group",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "phase5_7.barriers_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "private.idx_idempotency_claims_committed_at",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "settlements_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "settlements_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "settlements_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "advisory",
+        "mode": "ExclusiveLock",
+        "granted": true,
+        "relation": null,
+        "transactionid": null,
+        "classid": "48582862",
+        "objid": "1610361835"
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "settlement_allocations_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "settlement_allocations_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "phase5_7.barriers",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "settlements",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "settlements",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "settlements",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "uq_settlement_allocations_key",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "uq_settlement_allocations_key",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "idx_group_members_user_active",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "settlements_request_idempotency_key_key",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "settlements_request_idempotency_key_key",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "settlements_request_idempotency_key_key",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "advisory",
+        "mode": "ExclusiveLock",
+        "granted": false,
+        "relation": null,
+        "transactionid": null,
+        "classid": "2714878639",
+        "objid": "3148017273"
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "auth.idx_users_name",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "uq_group_members_active_user",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "private.uq_idempotency_claims_scope",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "rides",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "rides",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "transactionid",
+        "mode": "ExclusiveLock",
+        "granted": true,
+        "relation": null,
+        "transactionid": "1309",
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "idx_settlements_group_status",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowShareLock",
+        "granted": true,
+        "relation": "idx_settlements_group_status",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "idx_settlements_group_status",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38865,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "idx_settlement_allocations_debt_lookup",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38900,
+        "application_name": "bharde-p57-query",
+        "locktype": "transactionid",
+        "mode": "ExclusiveLock",
+        "granted": true,
+        "relation": null,
+        "transactionid": "1310",
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38900,
+        "application_name": "bharde-p57-query",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "phase5_7.barriers_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38900,
+        "application_name": "bharde-p57-query",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "phase5_7.barriers",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38900,
+        "application_name": "bharde-p57-query",
+        "locktype": "virtualxid",
+        "mode": "ExclusiveLock",
+        "granted": true,
+        "relation": null,
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38900,
+        "application_name": "bharde-p57-query",
+        "locktype": "transactionid",
+        "mode": "ShareLock",
+        "granted": false,
+        "relation": null,
+        "transactionid": "1308",
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38900,
+        "application_name": "bharde-p57-query",
+        "locktype": "tuple",
+        "mode": "ExclusiveLock",
+        "granted": true,
+        "relation": "phase5_7.barriers",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38925,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-GATE",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "phase5_7.barriers_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38925,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-GATE",
+        "locktype": "transactionid",
+        "mode": "ExclusiveLock",
+        "granted": true,
+        "relation": null,
+        "transactionid": "1308",
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38925,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-GATE",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "phase5_7.barriers",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38925,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-GATE",
+        "locktype": "relation",
+        "mode": "RowExclusiveLock",
+        "granted": true,
+        "relation": "phase5_7.barriers",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38925,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-GATE",
+        "locktype": "virtualxid",
+        "mode": "ExclusiveLock",
+        "granted": true,
+        "relation": null,
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38925,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-GATE",
+        "locktype": "relation",
+        "mode": "AccessShareLock",
+        "granted": true,
+        "relation": "phase5_7.barriers_pkey",
+        "transactionid": null,
+        "classid": null,
+        "objid": null
+      },
+      {
+        "pid": 38925,
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-GATE",
+        "locktype": "advisory",
+        "mode": "ExclusiveLock",
+        "granted": true,
+        "relation": null,
+        "transactionid": null,
+        "classid": "2714878639",
+        "objid": "3148017273"
+      }
+    ]
+  },
+  "killedLocalProcesses": [
+    {
+      "pid": 2660,
+      "args": "sh -c node --check scripts/phase5_7/lib/supabase-pg.mjs && npm run phase5:7:cloud -- --approved-supabase-ref kofhqrljewzcplsmetdn --approve-isolated-test-db"
+    },
+    {
+      "pid": 2668,
+      "args": "npm run phase5:7:cloud --approved-supabase-ref kofhqrljewzcplsmetdn --approve-isolated-test-db"
+    },
+    {
+      "pid": 2679,
+      "args": "sh -c node scripts/phase5_7/supabase-cloud-controller.mjs --approved-supabase-ref kofhqrljewzcplsmetdn --approve-isolated-test-db"
+    },
+    {
+      "pid": 2680,
+      "args": "node scripts/phase5_7/supabase-cloud-controller.mjs --approved-supabase-ref kofhqrljewzcplsmetdn --approve-isolated-test-db"
+    },
+    {
+      "pid": 2790,
+      "args": "sh -c node --input-type=module - <<'EOF' import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; import pg from 'pg';  const { Client } = pg; const env = { ...process.env }; try {   const pid = fs.readFileSync('/app/.dev.pid', 'utf8').trim();   const raw = fs.readFileSync(`/proc/${pid}/environ`, 'utf8');   for (const entry of raw.split('\\0')) {     const eq = entry.indexOf('=');     if (eq > 0 && !(entry.slice(0, eq) in env)) env[entry.slice(0, eq)] = entry.slice(eq + 1);   } } catch {}  const parsed = new URL((env.PHASE5_7_SUPABASE_DB_URL || '').trim()); const c = new Client({   host: parsed.hostname,   port: parsed.port ? Number(parsed.port) : 5432,   database: parsed.pathname ? parsed.pathname.replace(/^\\//, '') || 'postgres' : 'postgres',   user: decodeURIComponent(parsed.username || 'postgres'),   password: decodeURIComponent(parsed.password || ''),   ssl: { rejectUnauthorized: false }, }); await c.connect(); await c.query(\"SELECT set_config('application_name', 'bharde-p57-recovery', false)\");  const runId = '747e6d7286ce3118ee41b712491f9af8';  // 1. Snapshot DB sessions & locks BEFORE terminating local controller const beforeDb = await c.query(`   SELECT json_build_object(     'capturedAt', now(),     'sessions', (       SELECT COALESCE(json_agg(json_build_object(         'pid', a.pid,         'application_name', a.application_name,         'state', a.state,         'xact_start', a.xact_start,         'wait_event_type', a.wait_event_type,         'wait_event', a.wait_event,         'blocking_pids', pg_blocking_pids(a.pid),         'query_prefix', left(a.query, 140)       ) ORDER BY a.pid), '[]'::json)       FROM pg_stat_activity a       WHERE a.pid <> pg_backend_pid()         AND (a.application_name LIKE $1 OR a.application_name LIKE 'bharde-p57-%' OR a.query LIKE $1)         AND a.application_name <> 'bharde-p57-recovery'     ),     'locks', (       SELECT COALESCE(json_agg(json_build_object(         'pid', l.pid,         'application_name', a.application_name,         'locktype', l.locktype,         'mode', l.mode,         'granted', l.granted,         'relation', CASE WHEN l.relation IS NOT NULL THEN l.relation::regclass::text ELSE NULL END,         'transactionid', l.transactionid::text,         'classid', l.classid,         'objid', l.objid       ) ORDER BY l.pid), '[]'::json)       FROM pg_locks l       JOIN pg_stat_activity a ON a.pid = l.pid       WHERE a.pid <> pg_backend_pid()         AND (a.application_name LIKE $1 OR a.application_name LIKE 'bharde-p57-%' OR a.query LIKE $1)         AND a.application_name <> 'bharde-p57-recovery'     )   ) AS snap `, [`%${runId}%`]);  // 2. Identify local controller processes matching supabase-cloud-controller.mjs const psOut = execFileSync('ps', ['-eo', 'pid,ppid,args'], { encoding: 'utf8' }); const killedLocal = []; for (const line of psOut.split(/\\r?\\n/)) {   const m = line.trim().match(/^(\\d+)\\s+(\\d+)\\s+(.*)$/);   if (!m) continue;   const pid = Number(m[1]);   const args = m[3];   if (args.includes('supabase-cloud-controller.mjs') || (args.includes('phase5:7:cloud') && !args.includes('grep'))) {     try {       process.kill(pid, 'SIGTERM');       killedLocal.push({ pid, args });     } catch (err) {       killedLocal.push({ pid, args, error: err.message });     }   } }  await new Promise((r) => setTimeout(r, 1000));  // 3. Inspect remaining DB sessions belonging ONLY to runId or bharde-p57-* and terminate ONLY active/idle-in-xact/test sessions const remainingRes = await c.query(`   SELECT a.pid, a.application_name, a.state, a.xact_start, a.wait_event_type, a.wait_event   FROM pg_stat_activity a   WHERE a.pid <> pg_backend_pid()     AND (a.application_name LIKE $1 OR a.application_name LIKE 'bharde-p57-%' OR a.query LIKE $1)     AND a.application_name <> 'bharde-p57-recovery' `, [`%${runId}%`]);  const terminatedDb = []; for (const row of remainingRes.rows) {   const term = await c.query(     `SELECT pg_terminate_backend(pid) AS terminated FROM pg_stat_activity WHERE pid = $1 AND application_name = $2`,     [row.pid, row.application_name],   );   terminatedDb.push({ ...row, terminated: term.rows?.[0]?.terminated ?? false }); }  await new Promise((r) => setTimeout(r, 500));  const afterDb = await c.query(`   SELECT json_build_object(     'verifiedAt', now(),     'remaining_test_sessions', (       SELECT count(*) FROM pg_stat_activity a       WHERE a.pid <> pg_backend_pid()         AND (a.application_name LIKE $1 OR a.application_name LIKE 'bharde-p57-%' OR a.query LIKE $1)         AND a.application_name <> 'bharde-p57-recovery'     ),     'remaining_advisory_or_barrier_locks', (       SELECT count(*) FROM pg_locks l       JOIN pg_stat_activity a ON a.pid = l.pid       WHERE a.pid <> pg_backend_pid()         AND (           l.locktype = 'advisory'           OR l.relation = to_regclass('phase5_7.barriers')         )         AND a.application_name <> 'bharde-p57-recovery'     ),     'migration_count', (SELECT count(*) FROM phase5_7.migration_ledger),     'barriers', (SELECT COALESCE(json_agg(row_to_json(b) ORDER BY b.fixture_id), '[]'::json) FROM phase5_7.barriers b),     'workers', (SELECT COALESCE(json_agg(json_build_object('application_name', w.application_name, 'pid', w.pid, 'exit_code', w.exit_code, 'sqlstate', w.sqlstate, 'started_at', w.started_at, 'completed_at', w.completed_at) ORDER BY w.started_at), '[]'::json) FROM phase5_7.worker_ledger w)   ) AS after `, [`%${runId}%`]);  const recovery = {   recoveredRunId: runId,   beforeDb: beforeDb.rows[0].snap,   killedLocalProcesses: killedLocal,   terminatedDbSessions: terminatedDb,   afterDb: afterDb.rows[0].after, };  fs.mkdirSync('artifacts/phase5_7/ai-studio-supabase', { recursive: true }); fs.writeFileSync(   'artifacts/phase5_7/ai-studio-supabase/run-747e6d7286ce3118ee41b712491f9af8-recovery.json',   JSON.stringify(recovery, null, 2) + '\\n', ); console.log(JSON.stringify(recovery, null, 2)); await c.end(); EOF"
+    }
+  ],
+  "terminatedDbSessions": [
+    {
+      "pid": 38925,
+      "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-GATE",
+      "state": "active",
+      "xact_start": "2026-12-01T19:07:54.974Z",
+      "wait_event_type": "Timeout",
+      "wait_event": "PgSleep",
+      "terminated": true
+    },
+    {
+      "pid": 38900,
+      "application_name": "bharde-p57-query",
+      "state": "active",
+      "xact_start": "2026-12-01T19:08:01.173Z",
+      "wait_event_type": "Lock",
+      "wait_event": "transactionid",
+      "terminated": false
+    },
+    {
+      "pid": 38865,
+      "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1",
+      "state": "active",
+      "xact_start": "2026-12-01T19:07:59.080Z",
+      "wait_event_type": "Lock",
+      "wait_event": "advisory",
+      "terminated": false
+    }
+  ],
+  "afterDb": {
+    "verifiedAt": "2026-12-01T19:08:21.012122+00:00",
+    "remaining_test_sessions": 0,
+    "remaining_advisory_or_barrier_locks": 0,
+    "migration_count": 11,
+    "barriers": [
+      {
+        "fixture_id": "p57-A-747e6d7286ce3118ee41b712491f9af8",
+        "event": "a-idempotency-claim",
+        "target_id": "bb2c78f4-4e02-48c1-bef3-18fe40355781",
+        "gate_key": -7126403333868250000,
+        "reached": true,
+        "released": true,
+        "timed_out": true,
+        "reached_at": "2026-12-01T19:00:49.196702+00:00",
+        "evidence": {
+          "group_id": "bb2c78f4-4e02-48c1-bef3-18fe40355781",
+          "gate_kind": "session-holder",
+          "lock_kind": "session-advisory-lock-on-production-group-key",
+          "holder_pid": 38131
+        }
+      },
+      {
+        "fixture_id": "p57-B-confirm-first-747e6d7286ce3118ee41b712491f9af8",
+        "event": "settlement_update",
+        "target_id": "03eb7244-b764-4035-a3b8-2ae0384b2d11",
+        "gate_key": 5809709099929739000,
+        "reached": true,
+        "released": true,
+        "timed_out": true,
+        "reached_at": "2026-12-01T19:04:02.30267+00:00",
+        "evidence": {
+          "valid": true,
+          "evidence": {
+            "holder": [
+              {
+                "pid": 38132,
+                "mode": "ExclusiveLock",
+                "objid": "766156837",
+                "classid": "1352678309",
+                "granted": true,
+                "locktype": "advisory",
+                "objsubid": 1,
+                "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-B-confirm-first-GATE"
+              }
+            ],
+            "worker": [
+              {
+                "pid": 38116,
+                "mode": "ExclusiveLock",
+                "objid": "766156837",
+                "classid": "1352678309",
+                "granted": false,
+                "blockers": [
+                  38132
+                ],
+                "locktype": "advisory",
+                "objsubid": 1,
+                "wait_event": "advisory",
+                "wait_event_type": "Lock",
+                "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-B-confirm-first-confirm"
+              }
+            ],
+            "gate_key": "5809709099929739301",
+            "fixture_id": "p57-B-confirm-first-747e6d7286ce3118ee41b712491f9af8"
+          }
+        }
+      },
+      {
+        "fixture_id": "p57-C-747e6d7286ce3118ee41b712491f9af8",
+        "event": "settlement_insert",
+        "target_id": "8db365da-28b3-4e72-8182-117b9e141647",
+        "gate_key": -1991663799974146000,
+        "reached": true,
+        "released": true,
+        "timed_out": true,
+        "reached_at": "2026-12-01T19:06:41.257776+00:00",
+        "evidence": {
+          "valid": true,
+          "evidence": {
+            "holder": [
+              {
+                "pid": 38865,
+                "mode": "ExclusiveLock",
+                "objid": "2190037114",
+                "classid": "3831246931",
+                "granted": true,
+                "locktype": "advisory",
+                "objsubid": 1,
+                "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-C-GATE"
+              }
+            ],
+            "worker": [
+              {
+                "pid": 38900,
+                "mode": "ExclusiveLock",
+                "objid": "2190037114",
+                "classid": "3831246931",
+                "granted": false,
+                "blockers": [
+                  38865
+                ],
+                "locktype": "advisory",
+                "objsubid": 1,
+                "wait_event": "advisory",
+                "wait_event_type": "Lock",
+                "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-C-W1"
+              }
+            ],
+            "gate_key": "-1991663799974145926",
+            "fixture_id": "p57-C-747e6d7286ce3118ee41b712491f9af8"
+          }
+        }
+      },
+      {
+        "fixture_id": "p57-D-747e6d7286ce3118ee41b712491f9af8",
+        "event": "settlement_update",
+        "target_id": "32c17a54-a1fd-474c-98e6-a74c030c2aa2",
+        "gate_key": -6786429103447544000,
+        "reached": true,
+        "released": false,
+        "timed_out": false,
+        "reached_at": "2026-12-01T19:08:01.173515+00:00",
+        "evidence": {
+          "valid": true,
+          "evidence": {
+            "holder": [
+              {
+                "pid": 38925,
+                "mode": "ExclusiveLock",
+                "objid": "3148017273",
+                "classid": "2714878639",
+                "granted": true,
+                "locktype": "advisory",
+                "objsubid": 1,
+                "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-GATE"
+              }
+            ],
+            "worker": [
+              {
+                "pid": 38865,
+                "mode": "ExclusiveLock",
+                "objid": "3148017273",
+                "classid": "2714878639",
+                "granted": false,
+                "blockers": [
+                  38925
+                ],
+                "locktype": "advisory",
+                "objsubid": 1,
+                "wait_event": "advisory",
+                "wait_event_type": "Lock",
+                "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-W1"
+              }
+            ],
+            "gate_key": "-6786429103447544199",
+            "fixture_id": "p57-D-747e6d7286ce3118ee41b712491f9af8"
+          }
+        }
+      }
+    ],
+    "workers": [
+      {
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-A-W1",
+        "pid": 38116,
+        "exit_code": 0,
+        "sqlstate": null,
+        "started_at": "2026-12-01T19:00:50.617+00:00",
+        "completed_at": "2026-12-01T19:02:19.348+00:00"
+      },
+      {
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-A-W2",
+        "pid": 38132,
+        "exit_code": 0,
+        "sqlstate": null,
+        "started_at": "2026-12-01T19:00:54.366+00:00",
+        "completed_at": "2026-12-01T19:02:19.353+00:00"
+      },
+      {
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-B-confirm-first-report",
+        "pid": 38166,
+        "exit_code": 0,
+        "sqlstate": null,
+        "started_at": "2026-12-01T19:02:23.185+00:00",
+        "completed_at": "2026-12-01T19:02:24.717+00:00"
+      },
+      {
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-B-confirm-first-confirm",
+        "pid": 38116,
+        "exit_code": 0,
+        "sqlstate": null,
+        "started_at": "2026-12-01T19:02:32.393+00:00",
+        "completed_at": "2026-12-01T19:04:02.552+00:00"
+      },
+      {
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-B-confirm-first-cancel",
+        "pid": 38132,
+        "exit_code": 0,
+        "sqlstate": null,
+        "started_at": "2026-12-01T19:04:02.524+00:00",
+        "completed_at": "2026-12-01T19:04:04.19+00:00"
+      },
+      {
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-C-W1",
+        "pid": 38900,
+        "exit_code": 0,
+        "sqlstate": null,
+        "started_at": "2026-12-01T19:05:13.885+00:00",
+        "completed_at": "2026-12-01T19:06:41.313+00:00"
+      },
+      {
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-C-W2",
+        "pid": 38865,
+        "exit_code": 1,
+        "sqlstate": "P0409",
+        "started_at": "2026-12-01T19:06:41.446+00:00",
+        "completed_at": "2026-12-01T19:06:42.962+00:00"
+      },
+      {
+        "application_name": "p57-747e6d7286ce3118ee41b712491f9af8-D-report",
+        "pid": 38865,
+        "exit_code": 0,
+        "sqlstate": null,
+        "started_at": "2026-12-01T19:07:45.848+00:00",
+        "completed_at": "2026-12-01T19:07:47.388+00:00"
+      }
+    ]
+  }
+}

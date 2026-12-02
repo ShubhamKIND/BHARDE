@@ -1,0 +1,65 @@
+{
+  "checkedAt": "2026-12-01T18:50:29.397Z",
+  "mode": "read-only",
+  "mutationsPerformed": false,
+  "envPresence": {
+    "PHASE5_7_SUPABASE_DB_URL": true,
+    "PHASE5_7_APPROVED_SUPABASE_REF": true,
+    "VITE_SUPABASE_URL": true,
+    "VITE_SUPABASE_ANON_KEY": true
+  },
+  "target": {
+    "host": "aws-0-ap-south-1.pooler.supabase.com",
+    "port": 5432,
+    "database": "postgres",
+    "user": "postgres.kofhqrljewzcplsmetdn",
+    "derivedRef": "kofhqrljewzcplsmetdn",
+    "matchesApprovedRef": true,
+    "passwordBracketed": true,
+    "passwordLooksLikePlaceholder": true
+  },
+  "prerequisites": {
+    "secretsConfigured": "PASS",
+    "targetRefMatch": "PASS",
+    "postgresNetworkAndTlsReachable": "PASS",
+    "postgresAuthentication": "FAIL",
+    "postgresVersionAndPrivileges": "NOT_VERIFIED",
+    "postgresConcurrentConnections": "NOT_VERIFIED",
+    "postgresAuthUidContext": "NOT_VERIFIED",
+    "supabaseAuthHealthEndpoint": "PASS",
+    "supabaseAuthSettingsEndpoint": "PASS"
+  },
+  "postgres": {
+    "reachable": true,
+    "authenticated": false,
+    "sslVerified": false,
+    "concurrentConnectionsVerified": false,
+    "authContextVerified": false,
+    "sqlState": "28P01",
+    "error": "password authentication failed for user \"postgres\" (URL password is wrapped in literal square brackets [...] and matches a template placeholder pattern)"
+  },
+  "supabaseAuthHttp": {
+    "baseUrl": "https://kofhqrljewzcplsmetdn.supabase.co",
+    "healthEndpoint": {
+      "ok": true,
+      "status": 200,
+      "latencyMs": 1229,
+      "name": "GoTrue",
+      "version": "v2.199.0"
+    },
+    "settingsEndpoint": {
+      "ok": true,
+      "status": 200,
+      "latencyMs": 224,
+      "externalProvidersEnabled": [
+        "email"
+      ]
+    }
+  },
+  "pausedActions": [
+    "migrations",
+    "test_record_creation",
+    "scenarios_A_to_G",
+    "boundary_tests_RPC_001_to_004"
+  ]
+}

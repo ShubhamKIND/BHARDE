@@ -240,6 +240,7 @@ export interface ReportOfflinePaymentInput {
   readonly paymentMethod: PaymentMethod;
   readonly note?: string;
   readonly allocations?: ReadonlyArray<SettlementAllocation>;
+  readonly recipientUpiId?: string;
 }
 
 /**
@@ -296,6 +297,9 @@ export function applyReportOfflinePayment(
     allocations = proposed;
   }
 
+  const recipientUpiSnapshot =
+    input.paymentMethod === 'MANUAL_UPI' ? input.recipientUpiId?.trim() || undefined : undefined;
+
   const created = createPendingSettlement(
     {
       groupId: input.groupId,
@@ -306,6 +310,7 @@ export function applyReportOfflinePayment(
       paymentMethod: input.paymentMethod,
       note: input.note,
       reportedByMemberId: input.payerMemberId,
+      recipientUpiIdSnapshot: recipientUpiSnapshot,
     },
     currentState,
     members,

@@ -164,6 +164,8 @@ export interface SettlementRecord {
   readonly paymentMethod?: PaymentMethod;
   readonly note?: string;
   readonly reportedByMemberId?: string;
+  readonly recipientUpiIdSnapshot?: string;
+  readonly recipientQrPathSnapshot?: string;
 }
 
 // ---------------------------------------------------------------------------

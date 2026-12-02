@@ -1,13 +1,9 @@
 /**
- * BHARDE Phase 5.4 — Profile Onboarding Screen
+ * BHARDE — Profile Onboarding Screen
  *
- * Shown after successful phone OTP authentication when the user's profile
- * has no usable display name (i.e. it is the trigger's default "Member" fallback,
- * or is missing entirely).
- *
- * The trigger always creates a row; it sets "Member" if no metadata is present.
- * We treat "Member" as requiring onboarding because phone signup does not carry
- * a display name in raw_user_meta_data, so every new phone user lands here.
+ * Shown after authentication when the user's profile has no usable display name
+ * (i.e. it is the trigger's default "Member" fallback, or is missing entirely).
+ * Only asks for a display name — no mobile number is requested or required.
  *
  * Profile update path: authenticated PATCH to public.profiles via RLS-enforced
  * PostgREST — no service-role key involved.

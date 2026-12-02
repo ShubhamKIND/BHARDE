@@ -158,7 +158,7 @@ export class DockerAdapter {
       '--publish', '127.0.0.1::5432',
       '--env', `POSTGRES_PASSWORD=${postgresPassword}`,
       '--env', 'POSTGRES_DB=postgres',
-      '--env', 'POSTGRES_USER=postgres',
+      '--env', 'POSTGRES_USER=supabase_admin',
       APPROVED_TAG,
     ];
     result = await runProcess('docker', args, { timeoutMs: 120_000 });
@@ -236,13 +236,19 @@ export class DockerAdapter {
     while (Date.now() < deadline) {
       const inspect = await inspectResource('container', this.resourceNames.container);
       if (!inspect) throw new Error('Disposable container disappeared during bootstrap');
+      if (inspect.State?.Running === false) {
+        const exitCode = inspect.State?.ExitCode ?? 'unknown';
+        throw new Error(`Disposable container exited during bootstrap (exitCode=${exitCode})`);
+      }
       const health = inspect.State?.Health?.Status;
       if (health === 'unhealthy') throw new Error('Disposable container reported unhealthy during bootstrap');
       const ready = await runProcess('docker', [
-        'exec', this.resourceNames.container,
-        'psql', '-X', '-U', 'postgres', '-d', 'postgres',
+        'exec',
+        '-e', `PGPASSWORD=${password}`,
+        this.resourceNames.container,
+        'psql', '-X', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'postgres',
         '-v', 'ON_ERROR_STOP=1', '-Atc', 'SELECT 1',
-      ], { timeoutMs: 10_000, env: { PGPASSWORD: password } });
+      ], { timeoutMs: 10_000 });
       if (ready.exitCode === 0 && ready.stdout.trim() === '1') {
         await this.verifyActualPort();
         return;
@@ -297,7 +303,8 @@ export class DockerAdapter {
     for (const [name, sql] of checks) {
       const result = await psql.query(sql);
       if (result.exitCode !== 0 || result.stdout.trim() !== 't') {
-        throw new Error(`Bootstrap prerequisite failed: ${name}`);
+        const detail = result.error ?? (result.stderr.trim() || result.stdout.trim() || '(no output)');
+        throw new Error(`Bootstrap prerequisite failed: ${name} (exitCode=${result.exitCode ?? 'unknown'}, detail=${detail})`);
       }
       results[name] = true;
     }

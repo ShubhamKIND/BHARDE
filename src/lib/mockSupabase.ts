@@ -29,7 +29,6 @@ interface StoredInvite {
 
 interface MockDbState {
   currentUserId: string | null;
-  usersByPhone: Record<string, string>;
   profiles: Database['public']['Tables']['profiles']['Row'][];
   groups: Database['public']['Tables']['groups']['Row'][];
   group_members: Database['public']['Tables']['group_members']['Row'][];
@@ -42,6 +41,8 @@ interface MockDbState {
   notifications: Database['public']['Tables']['notifications']['Row'][];
   refunds: Database['public']['Tables']['refunds']['Row'][];
   refund_allocations: Database['public']['Tables']['refund_allocations']['Row'][];
+  user_payment_details: Database['public']['Tables']['user_payment_details']['Row'][];
+  upiQrDataUrls: Record<string, string>;
   idempotencyCache: Record<string, { payloadHash: string; response: unknown }>;
 }
 
@@ -59,7 +60,6 @@ function makeId(prefix: string): string {
 function createInitialState(): MockDbState {
   return {
     currentUserId: null,
-    usersByPhone: {},
     profiles: [],
     groups: [],
     group_members: [],
@@ -72,6 +72,8 @@ function createInitialState(): MockDbState {
     notifications: [],
     refunds: [],
     refund_allocations: [],
+    user_payment_details: [],
+    upiQrDataUrls: {},
     idempotencyCache: {},
   };
 }
@@ -84,9 +86,15 @@ function loadState(): MockDbState {
     if (typeof window !== 'undefined' && window.localStorage) {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as MockDbState;
-        memoryFallbackState = parsed;
-        return parsed;
+        const parsed = JSON.parse(raw) as Partial<MockDbState>;
+        const normalized: MockDbState = {
+          ...createInitialState(),
+          ...parsed,
+          user_payment_details: parsed.user_payment_details ?? [],
+          upiQrDataUrls: parsed.upiQrDataUrls ?? {},
+        };
+        memoryFallbackState = normalized;
+        return normalized;
       }
     }
   } catch {
@@ -106,491 +114,6 @@ function saveState(state: MockDbState): void {
   } catch {
     // Ignore storage write errors
   }
-}
-
-function seedDemoDataForUser(state: MockDbState, userId: string, displayName: string): void {
-  const alreadyHasGroups = state.group_members.some(
-    (m) => m.user_id === userId && m.left_at === null,
-  );
-  if (alreadyHasGroups) return;
-
-  const now = new Date().toISOString();
-  const cfTime = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-  const dcTime = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-
-  const cfGroupId = makeId('grp');
-  const dcGroupId = makeId('grp');
-  const poolGroupId = makeId('grp');
-
-  const userCfMemberId = makeId('mem');
-  const meeraId = makeId('mem');
-  const aaravId = makeId('mem');
-  const kabirId = makeId('mem');
-  const priyaId = makeId('mem');
-
-  const userDcMemberId = makeId('mem');
-  const rohanId = makeId('mem');
-  const ananyaId = makeId('mem');
-
-  const vikramId = makeId('mem');
-
-  const meeraUserId = makeId('usr');
-  const aaravUserId = makeId('usr');
-  const kabirUserId = makeId('usr');
-  const priyaUserId = makeId('usr');
-  const rohanUserId = makeId('usr');
-  const ananyaUserId = makeId('usr');
-  const vikramUserId = makeId('usr');
-
-  const peerProfiles: Array<[string, string]> = [
-    [meeraUserId, 'Meera'],
-    [aaravUserId, 'Aarav'],
-    [kabirUserId, 'Kabir'],
-    [priyaUserId, 'Priya'],
-    [rohanUserId, 'Rohan'],
-    [ananyaUserId, 'Ananya'],
-    [vikramUserId, 'Vikram'],
-  ];
-  for (const [id, name] of peerProfiles) {
-    if (!state.profiles.some((p) => p.id === id)) {
-      state.profiles.push({
-        id,
-        display_name: name,
-        phone: null,
-        avatar_url: null,
-        created_at: now,
-        updated_at: now,
-      });
-    }
-  }
-
-  state.groups.push(
-    {
-      id: cfGroupId,
-      name: 'College Friends',
-      description: 'Daily station-to-campus auto pool',
-      created_by: userId,
-      created_at: cfTime,
-      updated_at: cfTime,
-    },
-    {
-      id: dcGroupId,
-      name: 'Daily Commute',
-      description: 'Weekday morning metro feeder rides',
-      created_by: rohanUserId,
-      created_at: dcTime,
-      updated_at: dcTime,
-    },
-    {
-      id: poolGroupId,
-      name: 'Weekend Auto Pool',
-      description: 'Market and mall shared rides',
-      created_by: vikramUserId,
-      created_at: dcTime,
-      updated_at: dcTime,
-    },
-  );
-
-  state.group_members.push(
-    {
-      id: userCfMemberId,
-      group_id: cfGroupId,
-      user_id: userId,
-      display_name: displayName,
-      display_name_override: null,
-      role: 'ADMIN',
-      joined_at: cfTime,
-      left_at: null,
-    },
-    {
-      id: meeraId,
-      group_id: cfGroupId,
-      user_id: meeraUserId,
-      display_name: 'Meera',
-      display_name_override: null,
-      role: 'MEMBER',
-      joined_at: cfTime,
-      left_at: null,
-    },
-    {
-      id: aaravId,
-      group_id: cfGroupId,
-      user_id: aaravUserId,
-      display_name: 'Aarav',
-      display_name_override: null,
-      role: 'MEMBER',
-      joined_at: cfTime,
-      left_at: null,
-    },
-    {
-      id: kabirId,
-      group_id: cfGroupId,
-      user_id: kabirUserId,
-      display_name: 'Kabir',
-      display_name_override: null,
-      role: 'MEMBER',
-      joined_at: cfTime,
-      left_at: null,
-    },
-    {
-      id: priyaId,
-      group_id: cfGroupId,
-      user_id: priyaUserId,
-      display_name: 'Priya',
-      display_name_override: null,
-      role: 'MEMBER',
-      joined_at: cfTime,
-      left_at: null,
-    },
-    {
-      id: userDcMemberId,
-      group_id: dcGroupId,
-      user_id: userId,
-      display_name: displayName,
-      display_name_override: null,
-      role: 'MEMBER',
-      joined_at: dcTime,
-      left_at: null,
-    },
-    {
-      id: rohanId,
-      group_id: dcGroupId,
-      user_id: rohanUserId,
-      display_name: 'Rohan',
-      display_name_override: null,
-      role: 'ADMIN',
-      joined_at: dcTime,
-      left_at: null,
-    },
-    {
-      id: ananyaId,
-      group_id: dcGroupId,
-      user_id: ananyaUserId,
-      display_name: 'Ananya',
-      display_name_override: null,
-      role: 'MEMBER',
-      joined_at: dcTime,
-      left_at: null,
-    },
-    {
-      id: vikramId,
-      group_id: poolGroupId,
-      user_id: vikramUserId,
-      display_name: 'Vikram',
-      display_name_override: null,
-      role: 'ADMIN',
-      joined_at: dcTime,
-      left_at: null,
-    },
-  );
-
-  // Sample invite for joining Weekend Auto Pool
-  state.group_invites.push({
-    id: makeId('inv'),
-    group_id: poolGroupId,
-    created_by_member_id: vikramId,
-    invite_code_hash: 'WEEKEND1',
-    plaintext_code: 'WEEKEND1',
-    expires_at: null,
-    revoked_at: null,
-    max_uses: 50,
-    use_count: 0,
-    created_at: dcTime,
-  });
-
-  // College Friends Ride 1: ₹120 paid by user, split 4 ways (₹30 each)
-  const cfRideId = makeId('ride');
-  state.rides.push({
-    id: cfRideId,
-    group_id: cfGroupId,
-    description: 'Station to Campus Gate',
-    ride_at: cfTime,
-    total_paise: 12000,
-    paid_by_member_id: userCfMemberId,
-    paid_by_name_snapshot: displayName,
-    created_by_member_id: userCfMemberId,
-    split_type: 'equal',
-    status: 'ACTIVE',
-    cancelled_at: null,
-    cancelled_by_member_id: null,
-    idempotency_key: makeId('idem'),
-    created_at: cfTime,
-  });
-
-  state.ride_shares.push(
-    {
-      id: makeId('share'),
-      group_id: cfGroupId,
-      ride_id: cfRideId,
-      member_id: userCfMemberId,
-      member_name_snapshot: displayName,
-      amount_paise: 3000,
-      created_at: cfTime,
-    },
-    {
-      id: makeId('share'),
-      group_id: cfGroupId,
-      ride_id: cfRideId,
-      member_id: meeraId,
-      member_name_snapshot: 'Meera',
-      amount_paise: 3000,
-      created_at: cfTime,
-    },
-    {
-      id: makeId('share'),
-      group_id: cfGroupId,
-      ride_id: cfRideId,
-      member_id: aaravId,
-      member_name_snapshot: 'Aarav',
-      amount_paise: 3000,
-      created_at: cfTime,
-    },
-    {
-      id: makeId('share'),
-      group_id: cfGroupId,
-      ride_id: cfRideId,
-      member_id: kabirId,
-      member_name_snapshot: 'Kabir',
-      amount_paise: 3000,
-      created_at: cfTime,
-    },
-  );
-
-  state.ledger_entries.push(
-    {
-      id: makeId('le'),
-      event_id: `ride_post:${cfRideId}`,
-      group_id: cfGroupId,
-      type: 'RIDE_CHARGE',
-      from_member_id: meeraId,
-      from_member_name_snapshot: 'Meera',
-      to_member_id: userCfMemberId,
-      to_member_name_snapshot: displayName,
-      amount_paise: 3000,
-      ride_id: cfRideId,
-      settlement_id: null,
-      refund_id: null,
-      idempotency_key: `ride_charge:${cfRideId}:${meeraId}`,
-      created_at: cfTime,
-    },
-    {
-      id: makeId('le'),
-      event_id: `ride_post:${cfRideId}`,
-      group_id: cfGroupId,
-      type: 'RIDE_CHARGE',
-      from_member_id: aaravId,
-      from_member_name_snapshot: 'Aarav',
-      to_member_id: userCfMemberId,
-      to_member_name_snapshot: displayName,
-      amount_paise: 3000,
-      ride_id: cfRideId,
-      settlement_id: null,
-      refund_id: null,
-      idempotency_key: `ride_charge:${cfRideId}:${aaravId}`,
-      created_at: cfTime,
-    },
-    {
-      id: makeId('le'),
-      event_id: `ride_post:${cfRideId}`,
-      group_id: cfGroupId,
-      type: 'RIDE_CHARGE',
-      from_member_id: kabirId,
-      from_member_name_snapshot: 'Kabir',
-      to_member_id: userCfMemberId,
-      to_member_name_snapshot: displayName,
-      amount_paise: 3000,
-      ride_id: cfRideId,
-      settlement_id: null,
-      refund_id: null,
-      idempotency_key: `ride_charge:${cfRideId}:${kabirId}`,
-      created_at: cfTime,
-    },
-  );
-
-  // Confirmed settlement from Meera (₹30)
-  const cfConfirmedSettleId = makeId('settle');
-  state.settlements.push({
-    id: cfConfirmedSettleId,
-    group_id: cfGroupId,
-    payer_member_id: meeraId,
-    payer_name_snapshot: 'Meera',
-    recipient_member_id: userCfMemberId,
-    recipient_name_snapshot: displayName,
-    reported_by_member_id: meeraId,
-    amount_paise: 3000,
-    payment_method: 'MANUAL_UPI',
-    note: 'Paid via UPI',
-    status: 'CONFIRMED',
-    request_idempotency_key: makeId('req'),
-    confirmation_idempotency_key: makeId('conf'),
-    created_at: cfTime,
-    resolved_at: cfTime,
-  });
-  state.settlement_allocations.push({
-    id: makeId('salloc'),
-    settlement_id: cfConfirmedSettleId,
-    group_id: cfGroupId,
-    ride_id: cfRideId,
-    debtor_member_id: meeraId,
-    creditor_member_id: userCfMemberId,
-    amount_paise: 3000,
-    allocation_state: 'CONFIRMED',
-    created_at: cfTime,
-    updated_at: cfTime,
-  });
-  state.ledger_entries.push({
-    id: makeId('le'),
-    event_id: `settlement_confirm:${cfConfirmedSettleId}`,
-    group_id: cfGroupId,
-    type: 'SETTLEMENT_CONFIRMED',
-    from_member_id: meeraId,
-    from_member_name_snapshot: 'Meera',
-    to_member_id: userCfMemberId,
-    to_member_name_snapshot: displayName,
-    amount_paise: 3000,
-    ride_id: null,
-    settlement_id: cfConfirmedSettleId,
-    refund_id: null,
-    idempotency_key: `confirm:${cfConfirmedSettleId}`,
-    created_at: cfTime,
-  });
-
-  // Pending settlement from Aarav (₹30) so user can test Confirm/Reject
-  const cfPendingSettleId = makeId('settle');
-  state.settlements.push({
-    id: cfPendingSettleId,
-    group_id: cfGroupId,
-    payer_member_id: aaravId,
-    payer_name_snapshot: 'Aarav',
-    recipient_member_id: userCfMemberId,
-    recipient_name_snapshot: displayName,
-    reported_by_member_id: aaravId,
-    amount_paise: 3000,
-    payment_method: 'MANUAL_UPI',
-    note: 'Sent on GPay',
-    status: 'PENDING',
-    request_idempotency_key: makeId('req'),
-    confirmation_idempotency_key: `pending:${cfPendingSettleId}`,
-    created_at: now,
-    resolved_at: null,
-  });
-  state.settlement_allocations.push({
-    id: makeId('salloc'),
-    settlement_id: cfPendingSettleId,
-    group_id: cfGroupId,
-    ride_id: cfRideId,
-    debtor_member_id: aaravId,
-    creditor_member_id: userCfMemberId,
-    amount_paise: 3000,
-    allocation_state: 'RESERVED',
-    created_at: now,
-    updated_at: now,
-  });
-  state.notifications.push({
-    id: makeId('notif'),
-    group_id: cfGroupId,
-    settlement_id: cfPendingSettleId,
-    refund_id: null,
-    notification_type: 'PAYMENT_REPORTED',
-    initiator_member_id: aaravId,
-    initiator_name_snapshot: 'Aarav',
-    counterparty_member_id: userCfMemberId,
-    counterparty_name_snapshot: displayName,
-    notification_recipient_member_id: userCfMemberId,
-    recipient_user_id: userId,
-    amount_paise: 3000,
-    payment_method: 'MANUAL_UPI',
-    note: 'Sent on GPay',
-    status: 'PENDING',
-    is_read: false,
-    read_at: null,
-    created_at: now,
-    resolved_at: null,
-  });
-
-  // Daily Commute Ride 1: ₹90 paid by Rohan, split 3 ways (₹30 each)
-  const dcRideId = makeId('ride');
-  state.rides.push({
-    id: dcRideId,
-    group_id: dcGroupId,
-    description: 'Metro Exit 2 to Tech Park',
-    ride_at: dcTime,
-    total_paise: 9000,
-    paid_by_member_id: rohanId,
-    paid_by_name_snapshot: 'Rohan',
-    created_by_member_id: rohanId,
-    split_type: 'equal',
-    status: 'ACTIVE',
-    cancelled_at: null,
-    cancelled_by_member_id: null,
-    idempotency_key: makeId('idem'),
-    created_at: dcTime,
-  });
-
-  state.ride_shares.push(
-    {
-      id: makeId('share'),
-      group_id: dcGroupId,
-      ride_id: dcRideId,
-      member_id: userDcMemberId,
-      member_name_snapshot: displayName,
-      amount_paise: 3000,
-      created_at: dcTime,
-    },
-    {
-      id: makeId('share'),
-      group_id: dcGroupId,
-      ride_id: dcRideId,
-      member_id: rohanId,
-      member_name_snapshot: 'Rohan',
-      amount_paise: 3000,
-      created_at: dcTime,
-    },
-    {
-      id: makeId('share'),
-      group_id: dcGroupId,
-      ride_id: dcRideId,
-      member_id: ananyaId,
-      member_name_snapshot: 'Ananya',
-      amount_paise: 3000,
-      created_at: dcTime,
-    },
-  );
-
-  state.ledger_entries.push(
-    {
-      id: makeId('le'),
-      event_id: `ride_post:${dcRideId}`,
-      group_id: dcGroupId,
-      type: 'RIDE_CHARGE',
-      from_member_id: userDcMemberId,
-      from_member_name_snapshot: displayName,
-      to_member_id: rohanId,
-      to_member_name_snapshot: 'Rohan',
-      amount_paise: 3000,
-      ride_id: dcRideId,
-      settlement_id: null,
-      refund_id: null,
-      idempotency_key: `ride_charge:${dcRideId}:${userDcMemberId}`,
-      created_at: dcTime,
-    },
-    {
-      id: makeId('le'),
-      event_id: `ride_post:${dcRideId}`,
-      group_id: dcGroupId,
-      type: 'RIDE_CHARGE',
-      from_member_id: ananyaId,
-      from_member_name_snapshot: 'Ananya',
-      to_member_id: rohanId,
-      to_member_name_snapshot: 'Rohan',
-      amount_paise: 3000,
-      ride_id: dcRideId,
-      settlement_id: null,
-      refund_id: null,
-      idempotency_key: `ride_charge:${dcRideId}:${ananyaId}`,
-      created_at: dcTime,
-    },
-  );
 }
 
 function syncUserDisplayName(state: MockDbState, userId: string, newName: string): void {
@@ -698,9 +221,10 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
   private filters: Array<(row: Row) => boolean> = [];
   private orderSpec: { column: string; ascending: boolean } | null = null;
   private limitCount: number | null = null;
-  private operation: 'select' | 'update' | 'insert' = 'select';
+  private operation: 'select' | 'update' | 'insert' | 'upsert' | 'delete' = 'select';
   private updatePayload: Partial<Row> | null = null;
   private insertPayload: Row[] | null = null;
+  private upsertConflictCol = 'id';
   private expectSingle: 'none' | 'single' | 'maybeSingle' = 'none';
 
   constructor(table: TableName, stateProvider: () => MockDbState) {
@@ -721,6 +245,18 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
   insert(rows: Row | Row[]): this {
     this.operation = 'insert';
     this.insertPayload = Array.isArray(rows) ? rows : [rows];
+    return this;
+  }
+
+  upsert(rows: Row | Row[], options?: { onConflict?: string }): this {
+    this.operation = 'upsert';
+    this.insertPayload = Array.isArray(rows) ? rows : [rows];
+    this.upsertConflictCol = options?.onConflict ?? 'id';
+    return this;
+  }
+
+  delete(): this {
+    this.operation = 'delete';
     return this;
   }
 
@@ -801,6 +337,8 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
         return state.refunds as unknown as Row[];
       case 'refund_allocations':
         return state.refund_allocations as unknown as Row[];
+      case 'user_payment_details':
+        return state.user_payment_details as unknown as Row[];
     }
   }
 
@@ -817,6 +355,12 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
             .map((m) => m.group_id)
         : [],
     );
+    const sharedCoMemberUserIds = new Set<string>(userId ? [userId] : []);
+    for (const m of state.group_members) {
+      if (m.left_at === null && activeGroupIds.has(m.group_id)) {
+        sharedCoMemberUserIds.add(m.user_id);
+      }
+    }
 
     if (this.operation === 'update' && this.updatePayload) {
       const updated: Row[] = [];
@@ -840,14 +384,62 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
     }
 
     if (this.operation === 'insert' && this.insertPayload) {
-      for (const item of this.insertPayload) {
-        rows.push({ ...item });
+      const now = new Date().toISOString();
+      const inserted = this.insertPayload.map((item) => ({
+        created_at: now,
+        updated_at: now,
+        ...item,
+      }));
+      for (const item of inserted) {
+        rows.push(item as Row);
       }
       saveState(state);
-      return this.formatResult(this.insertPayload.map((r) => ({ ...r })));
+      return this.formatResult(inserted.map((r) => ({ ...r })));
+    }
+
+    if (this.operation === 'upsert' && this.insertPayload) {
+      const now = new Date().toISOString();
+      const upserted: Row[] = [];
+      for (const item of this.insertPayload) {
+        const key = this.upsertConflictCol;
+        const existing = rows.find((r) => r[key] === item[key]);
+        if (existing) {
+          Object.assign(existing, item, { updated_at: now });
+          upserted.push({ ...existing });
+        } else {
+          const next = {
+            created_at: now,
+            updated_at: now,
+            ...item,
+          } as Row;
+          rows.push(next);
+          upserted.push({ ...next });
+        }
+      }
+      saveState(state);
+      return this.formatResult(upserted);
+    }
+
+    if (this.operation === 'delete') {
+      const removed: Row[] = [];
+      for (let i = rows.length - 1; i >= 0; i -= 1) {
+        const row = rows[i];
+        if (this.filters.every((fn) => fn(row))) {
+          removed.push({ ...row });
+          rows.splice(i, 1);
+        }
+      }
+      saveState(state);
+      return this.formatResult(removed);
     }
 
     let result = rows.filter((row) => {
+      if (this.table === 'user_payment_details') {
+        return sharedCoMemberUserIds.has(String(row.user_id));
+      }
+      if (this.table === 'profiles') {
+        return userId !== null && String(row.id) === userId;
+      }
       if (this.table === 'groups') {
         return activeGroupIds.has(String(row.id));
       }
@@ -978,64 +570,6 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
       };
     },
 
-    async signInWithOtp({ phone }: { phone: string }) {
-      const cleanPhone = phone?.trim();
-      if (!cleanPhone) {
-        return {
-          data: { user: null, session: null },
-          error: { message: 'Invalid phone number' },
-        };
-      }
-      return { data: { user: null, session: null }, error: null };
-    },
-
-    async verifyOtp({
-      phone,
-      token,
-    }: {
-      phone: string;
-      token: string;
-      type?: string;
-    }) {
-      const cleanToken = token?.trim();
-      if (!cleanToken || !/^\d{6}$/.test(cleanToken)) {
-        return {
-          data: { user: null, session: null },
-          error: { message: 'Invalid OTP' },
-        };
-      }
-
-      const state = loadState();
-      let userId = state.usersByPhone[phone];
-      const now = new Date().toISOString();
-
-      if (!userId) {
-        userId = makeId('usr');
-        state.usersByPhone[phone] = userId;
-        state.profiles.push({
-          id: userId,
-          display_name: 'Member',
-          phone,
-          avatar_url: null,
-          created_at: now,
-          updated_at: now,
-        });
-        seedDemoDataForUser(state, userId, 'Member');
-      }
-
-      state.currentUserId = userId;
-      saveState(state);
-
-      const profile = state.profiles.find((p) => p.id === userId)!;
-      const session = buildMockSession(profile);
-      emitAuth('SIGNED_IN', session);
-
-      return {
-        data: { user: session.user, session },
-        error: null,
-      };
-    },
-
     async signOut() {
       const state = loadState();
       state.currentUserId = null;
@@ -1051,6 +585,24 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
         ? (buildMockUser(profile).identities ?? [])
         : [];
       return { data: { identities }, error: null };
+    },
+
+    async signInWithOAuth({ provider }: { provider: string }) {
+      return {
+        data: { provider, url: null },
+        error: {
+          message: 'Google OAuth sign-in requires a configured Supabase backend.',
+        },
+      };
+    },
+
+    async setSession() {
+      return {
+        data: { session: null, user: null },
+        error: {
+          message: 'Google OAuth sign-in requires a configured Supabase backend.',
+        },
+      };
     },
 
     async linkIdentity() {
@@ -1514,6 +1066,10 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           const amountPaise = Number(args.p_amount_paise ?? 0);
           const paymentMethod = String(args.p_payment_method ?? 'CASH');
           const note = args.p_note != null ? String(args.p_note) : null;
+          const requestedUpiId =
+            typeof args.p_recipient_upi_id === 'string' && args.p_recipient_upi_id.trim()
+              ? args.p_recipient_upi_id.trim().toLowerCase()
+              : null;
           const allocations =
             (args.p_allocations as Array<{
               ride_id: string;
@@ -1536,6 +1092,18 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             return { data: null, error: { message: 'RECIPIENT_NOT_ACTIVE_MEMBER' } };
           }
 
+          const recipientPaymentDetails = state.user_payment_details.find(
+            (d) => d.user_id === recipient.user_id,
+          );
+          const upiSnapshot =
+            paymentMethod === 'MANUAL_UPI'
+              ? requestedUpiId ?? recipientPaymentDetails?.upi_id ?? null
+              : null;
+          const qrSnapshot =
+            paymentMethod === 'MANUAL_UPI'
+              ? recipientPaymentDetails?.upi_qr_path ?? null
+              : null;
+
           const settlementId = makeId('settle');
           const payerName = actor.display_name_override || actor.display_name;
           const recipientName = recipient.display_name_override || recipient.display_name;
@@ -1551,6 +1119,8 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             amount_paise: amountPaise,
             payment_method: paymentMethod,
             note,
+            recipient_upi_id_snapshot: upiSnapshot,
+            recipient_qr_path_snapshot: qrSnapshot,
             status: 'PENDING',
             request_idempotency_key: idemKey ?? makeId('req'),
             confirmation_idempotency_key: `pending:${settlementId}`,
@@ -1600,6 +1170,8 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             group_id: groupId,
             status: 'PENDING',
             amount_paise: amountPaise,
+            recipient_upi_id_snapshot: upiSnapshot,
+            recipient_qr_path_snapshot: qrSnapshot,
           };
           break;
         }
@@ -1727,9 +1299,82 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
     }
   };
 
+  const storage = {
+    from(bucket: string) {
+      return {
+        async upload(path: string, file: Blob) {
+          const state = loadState();
+          if (!state.currentUserId || bucket !== 'upi-qr-codes') {
+            return { data: null, error: { message: 'STORAGE_FORBIDDEN' } };
+          }
+          if (!path.startsWith(`${state.currentUserId}/`)) {
+            return { data: null, error: { message: 'STORAGE_FORBIDDEN' } };
+          }
+          try {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            let binary = '';
+            for (const b of bytes) {
+              binary += String.fromCharCode(b);
+            }
+            const mime = file.type || 'image/png';
+            const dataUrl = `data:${mime};base64,${btoa(binary)}`;
+            state.upiQrDataUrls[path] = dataUrl;
+            saveState(state);
+            return { data: { path }, error: null };
+          } catch {
+            return { data: null, error: { message: 'UPLOAD_FAILED' } };
+          }
+        },
+        async remove(paths: string[]) {
+          const state = loadState();
+          if (!state.currentUserId || bucket !== 'upi-qr-codes') {
+            return { data: null, error: { message: 'STORAGE_FORBIDDEN' } };
+          }
+          for (const p of paths) {
+            if (p.startsWith(`${state.currentUserId}/`)) {
+              delete state.upiQrDataUrls[p];
+            }
+          }
+          saveState(state);
+          return { data: [], error: null };
+        },
+        async createSignedUrl(path: string) {
+          const state = loadState();
+          const userId = state.currentUserId;
+          if (!userId || bucket !== 'upi-qr-codes') {
+            return { data: null, error: { message: 'STORAGE_FORBIDDEN' } };
+          }
+          const ownerId = path.split('/')[0];
+          const activeGroupIds = new Set(
+            state.group_members
+              .filter((m) => m.user_id === userId && m.left_at === null)
+              .map((m) => m.group_id),
+          );
+          const canRead =
+            ownerId === userId ||
+            state.group_members.some(
+              (m) =>
+                m.user_id === ownerId &&
+                m.left_at === null &&
+                activeGroupIds.has(m.group_id),
+            );
+          if (!canRead) {
+            return { data: null, error: { message: 'STORAGE_FORBIDDEN' } };
+          }
+          const signedUrl = state.upiQrDataUrls[path];
+          if (!signedUrl) {
+            return { data: null, error: { message: 'OBJECT_NOT_FOUND' } };
+          }
+          return { data: { signedUrl }, error: null };
+        },
+      };
+    },
+  };
+
   return {
     auth,
     from,
     rpc,
+    storage,
   } as unknown as SupabaseClient<Database>;
 }

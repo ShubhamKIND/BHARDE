@@ -387,6 +387,8 @@ export interface CreatePendingSettlementInput {
   readonly paymentMethod?: PaymentMethod;
   readonly note?: string;
   readonly reportedByMemberId?: string;
+  readonly recipientUpiIdSnapshot?: string;
+  readonly recipientQrPathSnapshot?: string;
 }
 
 /**
@@ -408,6 +410,8 @@ export function createPendingSettlement(
     paymentMethod,
     note,
     reportedByMemberId,
+    recipientUpiIdSnapshot,
+    recipientQrPathSnapshot,
   } = input;
 
   if (groupId !== state.groupId) {
@@ -490,6 +494,8 @@ export function createPendingSettlement(
   }
 
   const trimmedNote = note?.trim();
+  const trimmedUpiSnapshot = recipientUpiIdSnapshot?.trim();
+  const trimmedQrSnapshot = recipientQrPathSnapshot?.trim();
 
   const settlement: SettlementRecord = Object.freeze({
     id,
@@ -507,6 +513,8 @@ export function createPendingSettlement(
     ...(paymentMethod ? { paymentMethod } : {}),
     ...(trimmedNote ? { note: trimmedNote } : {}),
     ...(reportedByMemberId ? { reportedByMemberId } : {}),
+    ...(trimmedUpiSnapshot ? { recipientUpiIdSnapshot: trimmedUpiSnapshot } : {}),
+    ...(trimmedQrSnapshot ? { recipientQrPathSnapshot: trimmedQrSnapshot } : {}),
   });
 
   return {

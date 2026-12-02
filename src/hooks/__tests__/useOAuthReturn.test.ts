@@ -24,17 +24,22 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  buildOAuthRedirectUrl,
   clearPendingGoogleLink,
+  clearPendingGoogleSignIn,
   markPendingGoogleLink,
+  markPendingGoogleSignIn,
   useOAuthReturn,
 } from '../useOAuthReturn';
 
 const mockGetUserIdentities = vi.fn();
+const mockGetSession = vi.fn();
 
 vi.mock('../../lib/supabase', () => ({
   supabase: {
     auth: {
       getUserIdentities: (...args: unknown[]) => mockGetUserIdentities(...args),
+      getSession: (...args: unknown[]) => mockGetSession(...args),
     },
   },
 }));
@@ -80,7 +85,9 @@ describe('useOAuthReturn', () => {
   afterEach(() => {
     cleanup();
     clearPendingGoogleLink();
+    clearPendingGoogleSignIn();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it('does nothing when no pending link and no OAuth error params exist', () => {
@@ -274,5 +281,336 @@ describe('useOAuthReturn', () => {
       result.current.dismissNotice();
     });
     expect(result.current.notice).toBeNull();
+  });
+
+  // ── Primary Google OAuth sign-in callbacks ────────────────────────────────
+
+  it('completes Google OAuth sign-in cleanly, strips URL params, and does not emit linking notice', async () => {
+    markPendingGoogleSignIn();
+    setLocationUrl('code=pkce-google-123&state=abc');
+
+    const { result } = renderHook(() =>
+      useOAuthReturn({ isAuthLoading: false, currentUserId: 'usr-google-1' }),
+    );
+
+    await waitFor(() => {
+      expect(capturedReplaceStateUrls).toEqual(['/']);
+    });
+    expect(result.current.notice).toBeNull();
+    expect(mockGetUserIdentities).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem('bharde_pending_google_signin')).toBeNull();
+  });
+
+  it('shows sign-in cancellation message when Google OAuth sign-in is cancelled', async () => {
+    markPendingGoogleSignIn();
+    setLocationUrl('error=access_denied&error_description=User+denied+access');
+
+    const { result } = renderHook(() =>
+      useOAuthReturn({ isAuthLoading: false, currentUserId: null }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.notice).toEqual({
+        type: 'error',
+        message: 'Google sign-in was cancelled.',
+      });
+    });
+    expect(capturedReplaceStateUrls).toEqual(['/']);
+  });
+
+  it('shows sign-in error when Google OAuth fails while unauthenticated even without pending marker', async () => {
+    setLocationUrl('error=server_error&error_description=OAuth+exchange+failed');
+
+    const { result } = renderHook(() =>
+      useOAuthReturn({ isAuthLoading: false, currentUserId: null }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.notice).toEqual({
+        type: 'error',
+        message: 'Google sign-in failed. Please try again.',
+      });
+    });
+  });
+
+  it('shows hook error notice if Before User Created hook blocks new Google user', async () => {
+    markPendingGoogleSignIn();
+    setLocationUrl(
+      'error=server_error&error_description=New+account+registration+is+only+permitted+via+phone+number',
+    );
+
+    const { result } = renderHook(() =>
+      useOAuthReturn({ isAuthLoading: false, currentUserId: null }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.notice?.type).toBe('error');
+      expect(result.current.notice?.message).toContain('hook_before_user_created');
+    });
+  });
+
+  it('reports incomplete Google sign-in if pending marker exists but session was not established', async () => {
+    markPendingGoogleSignIn();
+    setLocationUrl('');
+
+    const { result } = renderHook(() =>
+      useOAuthReturn({ isAuthLoading: false, currentUserId: null }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.notice).toEqual({
+        type: 'error',
+        message: 'Could not complete Google sign-in. Please try again.',
+      });
+    });
+  });
+
+  it('forwards BHARDE_OAUTH_SESSION to window.opener and closes popup when sign-in finishes in popup', async () => {
+    const postMessageSpy = vi.fn();
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => {});
+    const originalOpener = Object.getOwnPropertyDescriptor(window, 'opener');
+    Object.defineProperty(window, 'opener', {
+      configurable: true,
+      value: { postMessage: postMessageSpy },
+    });
+
+    try {
+      setLocationUrl('code=pkce-popup-123&state=abc');
+      mockGetSession.mockResolvedValue({
+        data: {
+          session: {
+            access_token: 'popup-at',
+            refresh_token: 'popup-rt',
+          },
+        },
+        error: null,
+      });
+
+      renderHook(() =>
+        useOAuthReturn({ isAuthLoading: false, currentUserId: 'usr-popup-1' }),
+      );
+
+      await waitFor(() => {
+        expect(postMessageSpy).toHaveBeenCalledWith(
+          {
+            type: 'BHARDE_OAUTH_SESSION',
+            access_token: 'popup-at',
+            refresh_token: 'popup-rt',
+          },
+          'http://localhost:5173',
+        );
+      });
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      if (originalOpener) {
+        Object.defineProperty(window, 'opener', originalOpener);
+      } else {
+        delete (window as unknown as { opener?: unknown }).opener;
+      }
+      closeSpy.mockRestore();
+    }
+  });
+
+  it('forwards BHARDE_OAUTH_ERROR to window.opener and closes popup when sign-in fails in popup', async () => {
+    const postMessageSpy = vi.fn();
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => {});
+    const originalOpener = Object.getOwnPropertyDescriptor(window, 'opener');
+    Object.defineProperty(window, 'opener', {
+      configurable: true,
+      value: { postMessage: postMessageSpy },
+    });
+
+    try {
+      setLocationUrl('error=access_denied&error_description=User+denied+access');
+
+      const { result } = renderHook(() =>
+        useOAuthReturn({ isAuthLoading: false, currentUserId: null }),
+      );
+
+      await waitFor(() => {
+        expect(postMessageSpy).toHaveBeenCalledWith(
+          {
+            type: 'BHARDE_OAUTH_ERROR',
+            message: 'Google sign-in was cancelled.',
+          },
+          'http://localhost:5173',
+        );
+      });
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+      expect(result.current.notice).toBeNull();
+    } finally {
+      if (originalOpener) {
+        Object.defineProperty(window, 'opener', originalOpener);
+      } else {
+        delete (window as unknown as { opener?: unknown }).opener;
+      }
+      closeSpy.mockRestore();
+    }
+  });
+
+  it('forwards BHARDE_OAUTH_SESSION when GoTrue already stripped URL params and window.name matches OAuth popup', async () => {
+    const postMessageSpy = vi.fn();
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => {});
+    const originalOpener = Object.getOwnPropertyDescriptor(window, 'opener');
+    const originalName = window.name;
+    Object.defineProperty(window, 'opener', {
+      configurable: true,
+      value: { postMessage: postMessageSpy },
+    });
+    window.name = 'bharde_google_oauth';
+
+    try {
+      setLocationUrl('');
+      mockGetSession.mockResolvedValue({
+        data: {
+          session: {
+            access_token: 'stripped-at',
+            refresh_token: 'stripped-rt',
+          },
+        },
+        error: null,
+      });
+
+      renderHook(() =>
+        useOAuthReturn({ isAuthLoading: false, currentUserId: 'usr-popup-2' }),
+      );
+
+      await waitFor(() => {
+        expect(postMessageSpy).toHaveBeenCalledWith(
+          {
+            type: 'BHARDE_OAUTH_SESSION',
+            access_token: 'stripped-at',
+            refresh_token: 'stripped-rt',
+          },
+          'http://localhost:5173',
+        );
+      });
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      window.name = originalName;
+      if (originalOpener) {
+        Object.defineProperty(window, 'opener', originalOpener);
+      } else {
+        delete (window as unknown as { opener?: unknown }).opener;
+      }
+      closeSpy.mockRestore();
+    }
+  });
+
+  it('forwards BHARDE_OAUTH_SESSION to known deployed origins without wildcard when popup runs on deployed host', async () => {
+    const postMessageSpy = vi.fn();
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => {});
+    const originalOpener = Object.getOwnPropertyDescriptor(window, 'opener');
+    const originalName = window.name;
+
+    vi.stubGlobal('location', {
+      ...window.location,
+      get search() {
+        return stubbedSearch;
+      },
+      get hash() {
+        return stubbedHash;
+      },
+      origin: 'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      hostname: 'ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      pathname: '/',
+    });
+
+    Object.defineProperty(window, 'opener', {
+      configurable: true,
+      value: { postMessage: postMessageSpy },
+    });
+    window.name = 'bharde_google_oauth';
+
+    try {
+      setLocationUrl('');
+      mockGetSession.mockResolvedValue({
+        data: {
+          session: {
+            access_token: 'deployed-at',
+            refresh_token: 'deployed-rt',
+          },
+        },
+        error: null,
+      });
+
+      renderHook(() =>
+        useOAuthReturn({ isAuthLoading: false, currentUserId: 'usr-popup-deployed' }),
+      );
+
+      await waitFor(() => {
+        expect(postMessageSpy).toHaveBeenCalledWith(
+          {
+            type: 'BHARDE_OAUTH_SESSION',
+            access_token: 'deployed-at',
+            refresh_token: 'deployed-rt',
+          },
+          'https://ais-dev-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+        );
+      });
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'BHARDE_OAUTH_SESSION' }),
+        'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      );
+      expect(postMessageSpy).not.toHaveBeenCalledWith(expect.anything(), '*');
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      window.name = originalName;
+      if (originalOpener) {
+        Object.defineProperty(window, 'opener', originalOpener);
+      } else {
+        delete (window as unknown as { opener?: unknown }).opener;
+      }
+      closeSpy.mockRestore();
+    }
+  });
+
+  describe('buildOAuthRedirectUrl', () => {
+    it('uses VITE_PUBLIC_APP_URL cleanly when configured and strips trailing slash', () => {
+      vi.stubEnv(
+        'VITE_PUBLIC_APP_URL',
+        'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app/',
+      );
+      vi.stubGlobal('location', {
+        ...window.location,
+        origin: 'https://ais-dev-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      });
+
+      expect(buildOAuthRedirectUrl()).toBe(
+        'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      );
+    });
+
+    it('rejects a localhost VITE_PUBLIC_APP_URL override when running on a deployed host', () => {
+      vi.stubEnv('VITE_PUBLIC_APP_URL', 'http://localhost:3000');
+      vi.stubGlobal('location', {
+        ...window.location,
+        origin: 'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      });
+
+      expect(buildOAuthRedirectUrl()).toBe(
+        'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      );
+    });
+
+    it('preserves localhost when intentionally running local development without override', () => {
+      vi.stubEnv('VITE_PUBLIC_APP_URL', '');
+      vi.stubGlobal('location', {
+        ...window.location,
+        origin: 'http://localhost:3000',
+      });
+
+      expect(buildOAuthRedirectUrl()).toBe('http://localhost:3000');
+    });
+
+    it('throws when VITE_PUBLIC_APP_URL is malformed instead of falling back', () => {
+      vi.stubEnv('VITE_PUBLIC_APP_URL', 'javascript:alert(1)');
+      vi.stubGlobal('location', {
+        ...window.location,
+        origin: 'http://localhost:3000',
+      });
+
+      expect(() => buildOAuthRedirectUrl()).toThrow(/invalid vite_public_app_url/i);
+    });
   });
 });

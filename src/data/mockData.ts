@@ -33,6 +33,7 @@ export interface ActivityItem {
 
 export interface GroupMember {
   id: string;
+  userId?: string;
   groupId: string;
   name: string;
   role?: 'ADMIN' | 'MEMBER' | string;
@@ -72,6 +73,8 @@ export interface GroupSettlement {
   amountInr: number;
   status: SettlementStatus;
   dateLabel: string;
+  paymentMethod?: 'CASH' | 'MANUAL_UPI';
+  recipientUpiIdSnapshot?: string;
 }
 
 export interface GroupMessage {

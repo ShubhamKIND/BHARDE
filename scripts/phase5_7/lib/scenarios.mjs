@@ -85,7 +85,27 @@ async function cleanupBarrierAndProcesses(
       }
     }
   }
-  await Promise.allSettled(promises.filter(Boolean));
+  const activePromises = promises.filter(Boolean);
+  const settleGraceMs = trySucceeded ? 30_000 : 10_000;
+  const settled = await Promise.race([
+    Promise.allSettled(activePromises).then(() => true),
+    new Promise((resolve) => setTimeout(() => resolve(false), settleGraceMs)),
+  ]);
+  if (!settled || releaseError) {
+    for (const name of applicationNames) {
+      try {
+        const cleanup = await psql.terminateTimedOutBackend(name);
+        if (!cleanup?.cancellationVerified) {
+          terminationFailures.push(`${name}: backend termination not verified`);
+        }
+      } catch (error) {
+        terminationFailures.push(
+          `${name}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    await Promise.allSettled(activePromises);
+  }
   if (trySucceeded) {
     if (releaseError) throw releaseError;
     if (terminationFailures.length > 0) {
@@ -792,7 +812,7 @@ export async function runF({ psql, fixtures, barriers, runId }) {
   const state = await observerJson(psql, `
     SELECT json_build_object(
       'settlement',(SELECT status FROM public.settlements WHERE id='${settlementId}'::uuid),
-      'allocations',(SELECT json_agg(row_to_json(a)) FROM public.settlement_allocations WHERE settlement_id='${settlementId}'::uuid),
+      'allocations',(SELECT json_agg(row_to_json(a)) FROM public.settlement_allocations a WHERE settlement_id='${settlementId}'::uuid),
       'ledger',(SELECT json_agg(row_to_json(l)) FROM public.ledger_entries l WHERE group_id='${ids.group}'),
       'confirmed_notifications',(SELECT count(*) FROM public.notifications WHERE settlement_id='${settlementId}'::uuid AND notification_type='PAYMENT_CONFIRMED'),
       'claim',(SELECT status FROM private.idempotency_claims WHERE operation_name='rpc_confirm_payment' AND key='p57-F-confirm-${runId}')
@@ -829,6 +849,12 @@ export async function runG({ psql, fixtures, runId }) {
   });
   requireWorkerCompleted(confirm, 'G confirm');
   requireEqual(confirm.exitCode, 0, 'G confirm');
+  const cancel = await fixtures.cancelRide({
+    ids, key: `p57-G-cancel-${runId}`,
+    applicationName: `p57-${runId}-G-cancel`,
+  });
+  requireWorkerCompleted(cancel, 'G cancel');
+  requireEqual(cancel.exitCode, 0, 'G cancel');
   const refund = await fixtures.reportRefund({
     ids, settlementId, amountPaise: 2000, key: `p57-G-refund-${runId}`,
     applicationName: `p57-${runId}-G-refund`,
@@ -837,13 +863,16 @@ export async function runG({ psql, fixtures, runId }) {
   requireEqual(refund.exitCode, 0, 'G refund report');
 
   const ledgerBefore = await ledgerSnapshot(psql, ids);
-  requireCount(ledgerBefore.length, 2, 'G ledger count');
+  requireCount(ledgerBefore.length, 3, 'G ledger count');
+  const reversals = ledgerBefore.filter((entry) => entry.type === 'RIDE_REVERSAL');
+  requireCount(reversals.length, 1, 'G ride reversal count');
+  requireEqual(reversals[0].amount_paise, '10000', 'G ride reversal matches original ride charge');
   requireCount(ledgerBefore.filter((entry) => entry.type === 'SETTLEMENT_REFUNDED').length, 0, 'G pending refund has no ledger effect');
 
   const visibilityChecks = {};
   for (const [label, userId, expectedLedger, expectedNotifications] of [
-    ['payer', ids.payerUser, 2, '2|PAYMENT_CONFIRMED,REFUND_CONFIRMATION_REQUESTED'],
-    ['recipient', ids.recipientUser, 2, '1|PAYMENT_CONFIRMATION_REQUESTED'],
+    ['payer', ids.payerUser, 3, '2|PAYMENT_CONFIRMED,REFUND_CONFIRMATION_REQUESTED'],
+    ['recipient', ids.recipientUser, 3, '1|PAYMENT_CONFIRMATION_REQUESTED'],
     ['outsider', ids.outsiderUser, 0, '0|'],
   ]) {
     const financial = await psql.worker({

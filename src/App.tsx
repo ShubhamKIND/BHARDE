@@ -12,7 +12,7 @@ import {
   ProfileIcon,
 } from './components/Icons';
 import { SectionPlaceholder } from './components/SectionPlaceholder';
-import { PhoneAuthScreen } from './components/auth/PhoneAuthScreen';
+import { GoogleAuthScreen } from './components/auth/GoogleAuthScreen';
 import { ProfileOnboarding } from './components/auth/ProfileOnboarding';
 import { ProfileScreen } from './components/profile/ProfileScreen';
 import { useAuth } from './context/AuthContext';
@@ -919,35 +919,37 @@ function App() {
     );
   }
 
-  // Not signed in: show phone OTP auth screen (with any OAuth return error banner)
+  // Not signed in: show auth screen (with any OAuth return notice banner)
   if (!session || !user) {
     return (
       <>
         {oauthNotice && (
-          <div
-            role={oauthNotice.type === 'error' ? 'alert' : 'status'}
-            className="mx-auto mt-4 flex w-full max-w-sm items-start justify-between gap-3 rounded-[var(--radius-button)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-3 text-sm"
-          >
-            <p
-              className={
-                oauthNotice.type === 'error'
-                  ? 'text-[var(--color-error,#dc2626)]'
-                  : 'text-[var(--color-success,#16a34a)]'
-              }
+          <div className="bg-[var(--bg-page)] px-4 pt-4">
+            <div
+              role={oauthNotice.type === 'error' ? 'alert' : 'status'}
+              className="mx-auto flex w-full max-w-sm items-start justify-between gap-3 rounded-[var(--radius-button)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-4 py-3 text-sm"
             >
-              {oauthNotice.message}
-            </p>
-            <button
-              type="button"
-              onClick={dismissOAuthNotice}
-              aria-label="Dismiss notice"
-              className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              Dismiss
-            </button>
+              <p
+                className={
+                  oauthNotice.type === 'error'
+                    ? 'text-[var(--color-to-give)]'
+                    : 'text-[var(--color-success-green)]'
+                }
+              >
+                {oauthNotice.message}
+              </p>
+              <button
+                type="button"
+                onClick={dismissOAuthNotice}
+                aria-label="Dismiss notice"
+                className="shrink-0 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
-        <PhoneAuthScreen />
+        <GoogleAuthScreen />
       </>
     );
   }

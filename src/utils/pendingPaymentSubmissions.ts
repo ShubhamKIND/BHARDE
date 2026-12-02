@@ -17,6 +17,7 @@ export interface PendingPaymentPayload {
   readonly paymentMethod: PaymentMethod;
   readonly allocations: ReadonlyArray<ReportPaymentAllocationInput>;
   readonly note?: string;
+  readonly recipientUpiId?: string;
 }
 
 export interface PendingPaymentSubmission {
@@ -85,6 +86,8 @@ export function isValidPendingPaymentSubmission(
     || (payload.paymentMethod !== 'CASH' && payload.paymentMethod !== 'MANUAL_UPI')
     || (payload.note !== undefined
       && (typeof payload.note !== 'string' || payload.note.length > 280))
+    || (payload.recipientUpiId !== undefined
+      && (typeof payload.recipientUpiId !== 'string' || payload.recipientUpiId.length > 100))
     || !Array.isArray(payload.allocations)
     || payload.allocations.length === 0
   ) {
