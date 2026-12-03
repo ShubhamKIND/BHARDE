@@ -201,6 +201,8 @@ export function GoogleAuthScreen() {
           return;
         }
 
+
+
         const popup = window.open(
           data.url,
           'bharde_google_oauth',
@@ -358,6 +360,7 @@ export function GoogleAuthScreen() {
                 {submitError}
               </p>
             )}
+
           </div>
         </div>
       </div>

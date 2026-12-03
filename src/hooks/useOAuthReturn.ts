@@ -527,6 +527,7 @@ export const SUPABASE_OAUTH_CALLBACK_URL =
   'https://kofhqrljewzcplsmetdn.supabase.co/auth/v1/callback';
 
 export const KNOWN_DEPLOYED_OAUTH_ORIGINS = [
+  'https://bharde.ai.studio',
   'https://ais-dev-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
   'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
 ] as const;
@@ -566,6 +567,7 @@ function parseHttpOrigin(rawUrl: string | undefined): URL | null {
  * - Rejects malformed non-empty VITE_PUBLIC_APP_URL overrides instead of silently falling back.
  * - Rejects a localhost VITE_PUBLIC_APP_URL override whenever the app is running
  *   on a non-localhost origin so production/preview logins never bounce to localhost.
+ * - When running on a deployed host without VITE_PUBLIC_APP_URL set, defaults to https://bharde.ai.studio.
  * - Preserves localhost only when intentionally running on localhost for local development.
  */
 export function buildOAuthRedirectUrl(): string {
@@ -584,6 +586,13 @@ export function buildOAuthRedirectUrl(): string {
     if (!runningOnDeployedHost || !isLocalHostname(configuredOrigin.hostname)) {
       return configuredOrigin.origin;
     }
+  }
+
+  const runningOnDeployedHost =
+    locationOrigin !== null && !isLocalHostname(locationOrigin.hostname);
+
+  if (runningOnDeployedHost) {
+    return 'https://bharde.ai.studio';
   }
 
   if (locationOrigin) {

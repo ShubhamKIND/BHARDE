@@ -1994,6 +1994,201 @@ describe('fetchGroupFinancials', () => {
       'Failed to fetch ledger entries: Timeout',
     );
   });
+
+  describe('Phase 5.10A — Notification status reconciliation against linked settlements', () => {
+    it('reconciles PENDING_CONFIRMATION notification to CONFIRMED when settlement is CONFIRMED while preserving unrelated fields', async () => {
+      const mockSettlements = [
+        {
+          id: 'set-1',
+          group_id: 'grp-1',
+          payer_member_id: 'mem-1',
+          payer_name_snapshot: 'Payer',
+          recipient_member_id: 'mem-2',
+          recipient_name_snapshot: 'Recipient',
+          amount_paise: 5000,
+          status: 'CONFIRMED',
+          created_at: '2026-12-01T10:00:00Z',
+          resolved_at: '2026-12-01T10:05:00Z',
+          confirmation_idempotency_key: 'conf-1',
+          payment_method: 'CASH',
+        },
+      ];
+      const mockNotifications = [
+        {
+          id: 'notif-1',
+          settlement_id: 'set-1',
+          group_id: 'grp-1',
+          initiator_member_id: 'mem-1',
+          initiator_name_snapshot: 'Payer',
+          notification_recipient_member_id: 'mem-2',
+          counterparty_name_snapshot: 'Recipient',
+          amount_paise: 5000,
+          payment_method: 'CASH',
+          note: 'Paid at gate',
+          status: 'PENDING_CONFIRMATION',
+          created_at: '2026-12-01T10:00:00Z',
+          resolved_at: null,
+        },
+      ];
+
+      const client = makeFinancialsClient({
+        settlements: mockSettlements,
+        notifications: mockNotifications,
+      });
+
+      const result = await fetchGroupFinancials(client, 'grp-1');
+      expect(result.notifications).toHaveLength(1);
+      expect(result.notifications[0]).toEqual({
+        id: 'notif-1',
+        settlementId: 'set-1',
+        groupId: 'grp-1',
+        groupName: '',
+        payerMemberId: 'mem-1',
+        payerNameSnapshot: 'Payer',
+        recipientMemberId: 'mem-2',
+        recipientNameSnapshot: 'Recipient',
+        amountPaise: 5000,
+        paymentMethod: 'CASH',
+        note: 'Paid at gate',
+        status: 'CONFIRMED',
+        createdAtIso: '2026-12-01T10:00:00Z',
+        resolvedAtIso: undefined,
+      });
+    });
+
+    it('reconciles PENDING_CONFIRMATION notification to REJECTED when settlement is REJECTED while preserving unrelated fields', async () => {
+      const mockSettlements = [
+        {
+          id: 'set-2',
+          group_id: 'grp-1',
+          payer_member_id: 'mem-1',
+          payer_name_snapshot: 'Payer',
+          recipient_member_id: 'mem-2',
+          recipient_name_snapshot: 'Recipient',
+          amount_paise: 3000,
+          status: 'REJECTED',
+          created_at: '2026-12-01T10:00:00Z',
+          resolved_at: '2026-12-01T10:02:00Z',
+          confirmation_idempotency_key: 'rej-1',
+          payment_method: 'MANUAL_UPI',
+        },
+      ];
+      const mockNotifications = [
+        {
+          id: 'notif-2',
+          settlement_id: 'set-2',
+          group_id: 'grp-1',
+          initiator_member_id: 'mem-1',
+          initiator_name_snapshot: 'Payer',
+          notification_recipient_member_id: 'mem-2',
+          counterparty_name_snapshot: 'Recipient',
+          amount_paise: 3000,
+          payment_method: 'MANUAL_UPI',
+          note: null,
+          status: 'PENDING_CONFIRMATION',
+          created_at: '2026-12-01T10:00:00Z',
+          resolved_at: null,
+        },
+      ];
+
+      const client = makeFinancialsClient({
+        settlements: mockSettlements,
+        notifications: mockNotifications,
+      });
+
+      const result = await fetchGroupFinancials(client, 'grp-1');
+      expect(result.notifications).toHaveLength(1);
+      expect(result.notifications[0]).toEqual({
+        id: 'notif-2',
+        settlementId: 'set-2',
+        groupId: 'grp-1',
+        groupName: '',
+        payerMemberId: 'mem-1',
+        payerNameSnapshot: 'Payer',
+        recipientMemberId: 'mem-2',
+        recipientNameSnapshot: 'Recipient',
+        amountPaise: 3000,
+        paymentMethod: 'MANUAL_UPI',
+        note: undefined,
+        status: 'REJECTED',
+        createdAtIso: '2026-12-01T10:00:00Z',
+        resolvedAtIso: undefined,
+      });
+    });
+
+    it('preserves stored notification status and ordering when linked settlement is PENDING', async () => {
+      const mockSettlements = [
+        {
+          id: 'set-3',
+          group_id: 'grp-1',
+          payer_member_id: 'mem-1',
+          payer_name_snapshot: 'Payer',
+          recipient_member_id: 'mem-2',
+          recipient_name_snapshot: 'Recipient',
+          amount_paise: 4000,
+          status: 'PENDING',
+          created_at: '2026-12-01T10:00:00Z',
+          resolved_at: null,
+          confirmation_idempotency_key: 'pending-1',
+          payment_method: 'CASH',
+        },
+      ];
+      const mockNotifications = [
+        {
+          id: 'notif-3',
+          settlement_id: 'set-3',
+          group_id: 'grp-1',
+          initiator_member_id: 'mem-1',
+          initiator_name_snapshot: 'Payer',
+          notification_recipient_member_id: 'mem-2',
+          counterparty_name_snapshot: 'Recipient',
+          amount_paise: 4000,
+          payment_method: 'CASH',
+          status: 'PENDING_CONFIRMATION',
+          created_at: '2026-12-01T10:00:00Z',
+          resolved_at: null,
+        },
+      ];
+
+      const client = makeFinancialsClient({
+        settlements: mockSettlements,
+        notifications: mockNotifications,
+      });
+
+      const result = await fetchGroupFinancials(client, 'grp-1');
+      expect(result.notifications).toHaveLength(1);
+      expect(result.notifications[0].status).toBe('PENDING_CONFIRMATION');
+    });
+
+    it('retains notification and preserves stored status when linked settlement is missing', async () => {
+      const mockNotifications = [
+        {
+          id: 'notif-4',
+          settlement_id: 'set-missing',
+          group_id: 'grp-1',
+          initiator_member_id: 'mem-1',
+          initiator_name_snapshot: 'Payer',
+          notification_recipient_member_id: 'mem-2',
+          counterparty_name_snapshot: 'Recipient',
+          amount_paise: 2500,
+          payment_method: 'CASH',
+          status: 'PENDING_CONFIRMATION',
+          created_at: '2026-12-01T10:00:00Z',
+          resolved_at: null,
+        },
+      ];
+
+      const client = makeFinancialsClient({
+        settlements: [],
+        notifications: mockNotifications,
+      });
+
+      const result = await fetchGroupFinancials(client, 'grp-1');
+      expect(result.notifications).toHaveLength(1);
+      expect(result.notifications[0].id).toBe('notif-4');
+      expect(result.notifications[0].status).toBe('PENDING_CONFIRMATION');
+    });
+  });
 });
 
 // ===========================================================================

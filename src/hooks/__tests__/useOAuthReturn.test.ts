@@ -581,16 +581,34 @@ describe('useOAuthReturn', () => {
       );
     });
 
-    it('rejects a localhost VITE_PUBLIC_APP_URL override when running on a deployed host', () => {
-      vi.stubEnv('VITE_PUBLIC_APP_URL', 'http://localhost:3000');
+    it('redirects to https://bharde.ai.studio in AI Studio ais-dev iframe context', () => {
+      vi.stubEnv('VITE_PUBLIC_APP_URL', '');
+      vi.stubGlobal('location', {
+        ...window.location,
+        origin: 'https://ais-dev-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      });
+
+      expect(buildOAuthRedirectUrl()).toBe('https://bharde.ai.studio');
+    });
+
+    it('redirects to https://bharde.ai.studio in AI Studio ais-pre context', () => {
+      vi.stubEnv('VITE_PUBLIC_APP_URL', '');
       vi.stubGlobal('location', {
         ...window.location,
         origin: 'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
       });
 
-      expect(buildOAuthRedirectUrl()).toBe(
-        'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
-      );
+      expect(buildOAuthRedirectUrl()).toBe('https://bharde.ai.studio');
+    });
+
+    it('redirects to https://bharde.ai.studio on published custom-domain context', () => {
+      vi.stubEnv('VITE_PUBLIC_APP_URL', '');
+      vi.stubGlobal('location', {
+        ...window.location,
+        origin: 'https://bharde.ai.studio',
+      });
+
+      expect(buildOAuthRedirectUrl()).toBe('https://bharde.ai.studio');
     });
 
     it('preserves localhost when intentionally running local development without override', () => {

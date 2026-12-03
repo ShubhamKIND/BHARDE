@@ -758,4 +758,554 @@ describe('App — Phase 5.6.5 Real Payment Lifecycle Integration', () => {
       ).toBeInTheDocument();
     });
   });
+
+  it('9. Phase 5.10A: confirmed settlement reconciles stale pending notification on refresh and hides action buttons', async () => {
+    const creditorUser = { id: 'usr-creditor-2222' };
+    mockGetSession.mockResolvedValue({
+      data: { session: { user: creditorUser } as Session },
+      error: null,
+    });
+
+    let currentSettlementStatus: 'PENDING' | 'CONFIRMED' = 'PENDING';
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'profiles') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: { id: creditorUser.id, display_name: 'Meera' },
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === 'rides') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({
+                data: [
+                  {
+                    id: 'ride-pay-1',
+                    group_id: testGroupId,
+                    description: 'Morning Ride',
+                    ride_at: '2026-11-30T09:00:00.000Z',
+                    total_paise: 10000,
+                    paid_by_member_id: creditorMemberId,
+                    paid_by_name_snapshot: 'Meera',
+                    created_by_member_id: creditorMemberId,
+                    split_type: 'equal',
+                    status: 'ACTIVE',
+                    cancelled_at: null,
+                  },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === 'ride_shares') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockResolvedValue({
+              data: [
+                {
+                  id: 'rs-1',
+                  ride_id: 'ride-pay-1',
+                  group_id: testGroupId,
+                  member_id: debtorMemberId,
+                  member_name_snapshot: 'Shubham',
+                  amount_paise: 5000,
+                },
+                {
+                  id: 'rs-2',
+                  ride_id: 'ride-pay-1',
+                  group_id: testGroupId,
+                  member_id: creditorMemberId,
+                  member_name_snapshot: 'Meera',
+                  amount_paise: 5000,
+                },
+              ],
+              error: null,
+            }),
+          }),
+        };
+      }
+      if (table === 'ledger_entries') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({
+                data: [
+                  {
+                    id: 'entry-charge-1',
+                    event_id: 'ride_charge:ride-pay-1',
+                    group_id: testGroupId,
+                    type: 'RIDE_CHARGE',
+                    from_member_id: debtorMemberId,
+                    from_member_name_snapshot: 'Shubham',
+                    to_member_id: creditorMemberId,
+                    to_member_name_snapshot: 'Meera',
+                    amount_paise: 5000,
+                    ride_id: 'ride-pay-1',
+                    settlement_id: null,
+                    refund_id: null,
+                    idempotency_key: 'charge-key-1',
+                    created_at: '2026-11-30T09:00:01.000Z',
+                  },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === 'settlements') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({
+                data: [
+                  {
+                    id: 'set-reconcile-1',
+                    group_id: testGroupId,
+                    payer_member_id: debtorMemberId,
+                    payer_name_snapshot: 'Shubham',
+                    recipient_member_id: creditorMemberId,
+                    recipient_name_snapshot: 'Meera',
+                    amount_paise: 5000,
+                    status: currentSettlementStatus,
+                    created_at: '2026-11-30T09:30:00.000Z',
+                    resolved_at: currentSettlementStatus === 'CONFIRMED' ? '2026-11-30T09:31:00.000Z' : null,
+                    confirmation_idempotency_key: 'claim:1',
+                    payment_method: 'CASH',
+                    note: null,
+                    reported_by_member_id: debtorMemberId,
+                  },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === 'settlement_allocations') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockResolvedValue({
+              data: [],
+              error: null,
+            }),
+          }),
+        };
+      }
+      if (table === 'notifications') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({
+                data: [
+                  {
+                    id: 'notif-stale-1',
+                    settlement_id: 'set-reconcile-1',
+                    group_id: testGroupId,
+                    initiator_member_id: debtorMemberId,
+                    initiator_name_snapshot: 'Shubham',
+                    notification_recipient_member_id: creditorMemberId,
+                    counterparty_name_snapshot: 'Meera',
+                    amount_paise: 5000,
+                    payment_method: 'CASH',
+                    note: null,
+                    // Production SQL leaves receiver's notification as PENDING_CONFIRMATION
+                    status: 'PENDING_CONFIRMATION',
+                    created_at: '2026-11-30T09:30:00.000Z',
+                    resolved_at: null,
+                  },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    });
+
+    const groupsForCreditor: groupService.GroupsWithMembers = {
+      groups: [
+        {
+          id: testGroupId,
+          name: 'Office Carpool',
+          memberCount: 2,
+          direction: 'receive',
+          amountInr: 50,
+          lastRideLabel: 'Morning Ride',
+        },
+      ],
+      members: [
+        {
+          id: debtorMemberId,
+          groupId: testGroupId,
+          name: 'Shubham',
+          isCurrentUser: false,
+          direction: 'give',
+          amountInr: 50,
+          role: 'MEMBER',
+        },
+        {
+          id: creditorMemberId,
+          groupId: testGroupId,
+          name: 'Meera',
+          isCurrentUser: true,
+          direction: 'receive',
+          amountInr: 50,
+          role: 'ADMIN',
+        },
+      ],
+    };
+
+    const user = userEvent.setup();
+    vi.spyOn(groupService, 'fetchGroupsWithMembers').mockResolvedValue(groupsForCreditor);
+    const confirmSpy = vi.spyOn(groupService, 'confirmPayment').mockImplementation(async () => {
+      currentSettlementStatus = 'CONFIRMED';
+      return {
+        settlementId: 'set-reconcile-1',
+        groupId: testGroupId,
+        status: 'CONFIRMED',
+        amountPaise: 5000,
+      };
+    });
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>,
+    );
+
+    const confirmBtn = await screen.findByRole('button', { name: /Confirm Received/i });
+    await user.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+    });
+
+    // After refresh, notification status is reconciled to Confirmed and actions are removed
+    await waitFor(() => {
+      expect(screen.getByText('Confirmed')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Confirm Received/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Reject \/ Not Received/i })).toBeNull();
+    });
+  });
+
+  it('10. Phase 5.10A: prevents duplicate confirmation requests in flight and recovers cleanly on failure to permit retry', async () => {
+    const creditorUser = { id: 'usr-creditor-2222' };
+    mockGetSession.mockResolvedValue({
+      data: { session: { user: creditorUser } as Session },
+      error: null,
+    });
+    mockFrom.mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          maybeSingle: vi.fn().mockResolvedValue({
+            data: { id: creditorUser.id, display_name: 'Meera' },
+            error: null,
+          }),
+        }),
+      }),
+    });
+
+    const groupsForCreditor: groupService.GroupsWithMembers = {
+      groups: [
+        {
+          id: testGroupId,
+          name: 'Office Carpool',
+          memberCount: 2,
+          direction: 'receive',
+          amountInr: 50,
+          lastRideLabel: 'Morning Ride',
+        },
+      ],
+      members: [
+        {
+          id: debtorMemberId,
+          groupId: testGroupId,
+          name: 'Shubham',
+          isCurrentUser: false,
+          direction: 'give',
+          amountInr: 50,
+          role: 'MEMBER',
+        },
+        {
+          id: creditorMemberId,
+          groupId: testGroupId,
+          name: 'Meera',
+          isCurrentUser: true,
+          direction: 'receive',
+          amountInr: 50,
+          role: 'ADMIN',
+        },
+      ],
+    };
+
+    const pendingNotification: PaymentNotification = {
+      id: 'notif-dup-1',
+      settlementId: 'set-dup-1',
+      groupId: testGroupId,
+      groupName: 'Office Carpool',
+      payerMemberId: debtorMemberId,
+      payerNameSnapshot: 'Shubham',
+      recipientMemberId: creditorMemberId,
+      recipientNameSnapshot: 'Meera',
+      amountPaise: 5000,
+      paymentMethod: 'CASH',
+      status: 'PENDING_CONFIRMATION',
+      createdAtIso: '2026-11-30T09:30:00.000Z',
+    };
+
+    let currentFinancials: groupService.GroupFinancials = {
+      groupId: testGroupId,
+      rides: [activeRide],
+      entries: [initialEntry],
+      settlements: [],
+      notifications: [pendingNotification],
+    };
+
+    let rejectFirstAttempt: (err: Error) => void = () => {};
+    const firstAttemptPromise = new Promise<groupService.ConfirmPaymentResult>((_, reject) => {
+      rejectFirstAttempt = reject;
+    });
+
+    const user = userEvent.setup();
+    vi.spyOn(groupService, 'fetchGroupsWithMembers').mockResolvedValue(groupsForCreditor);
+    vi.spyOn(groupService, 'fetchGroupFinancials').mockImplementation(async () => currentFinancials);
+    const confirmSpy = vi
+      .spyOn(groupService, 'confirmPayment')
+      .mockImplementationOnce(() => firstAttemptPromise)
+      .mockImplementationOnce(async () => {
+        currentFinancials = {
+          ...currentFinancials,
+          notifications: [{ ...pendingNotification, status: 'CONFIRMED' }],
+        };
+        return {
+          settlementId: 'set-dup-1',
+          groupId: testGroupId,
+          status: 'CONFIRMED',
+          amountPaise: 5000,
+        };
+      });
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>,
+    );
+
+    const confirmBtn = await screen.findByRole('button', { name: /Confirm Received/i });
+    const rejectBtn = screen.getByRole('button', { name: /Reject \/ Not Received/i });
+
+    // First click starts request
+    await user.click(confirmBtn);
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(confirmBtn).toBeDisabled();
+    expect(rejectBtn).toBeDisabled();
+    expect(screen.getByText(/Confirming…/i)).toBeInTheDocument();
+
+    // Second click while in flight is ignored
+    await user.click(confirmBtn);
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+
+    // Fail first attempt
+    rejectFirstAttempt(new Error('Temporary network error'));
+
+    // Error banner displayed and buttons re-enabled for legitimate retry
+    await waitFor(() => {
+      expect(screen.getByText('Temporary network error')).toBeInTheDocument();
+      expect(confirmBtn).not.toBeDisabled();
+      expect(rejectBtn).not.toBeDisabled();
+    });
+
+    // Retry reuses the same idempotency key and resolves
+    await user.click(confirmBtn);
+    await waitFor(() => {
+      expect(confirmSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Confirmed')).toBeInTheDocument();
+    });
+    expect(confirmSpy.mock.calls[0][1].idempotencyKey).toBe(
+      confirmSpy.mock.calls[1][1].idempotencyKey,
+    );
+    expect(screen.queryByRole('button', { name: /Confirm Received/i })).toBeNull();
+  });
+
+  it('11. Phase 5.10A: rejected settlement reconciles stale pending notification on refresh and hides action buttons', async () => {
+    const creditorUser = { id: 'usr-creditor-2222' };
+    mockGetSession.mockResolvedValue({
+      data: { session: { user: creditorUser } as Session },
+      error: null,
+    });
+
+    let currentSettlementStatus: 'PENDING' | 'REJECTED' = 'PENDING';
+    mockFrom.mockImplementation((table: string) => {
+      if (table === 'profiles') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              maybeSingle: vi.fn().mockResolvedValue({
+                data: { id: creditorUser.id, display_name: 'Meera' },
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === 'rides') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          }),
+        };
+      }
+      if (table === 'ride_shares' || table === 'settlement_allocations') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+          }),
+        };
+      }
+      if (table === 'ledger_entries') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({ data: [], error: null }),
+            }),
+          }),
+        };
+      }
+      if (table === 'settlements') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({
+                data: [
+                  {
+                    id: 'set-rej-1',
+                    group_id: testGroupId,
+                    payer_member_id: debtorMemberId,
+                    payer_name_snapshot: 'Shubham',
+                    recipient_member_id: creditorMemberId,
+                    recipient_name_snapshot: 'Meera',
+                    amount_paise: 5000,
+                    status: currentSettlementStatus,
+                    created_at: '2026-11-30T09:30:00.000Z',
+                    resolved_at: currentSettlementStatus === 'REJECTED' ? '2026-11-30T09:32:00.000Z' : null,
+                    confirmation_idempotency_key: 'claim:rej',
+                    payment_method: 'CASH',
+                    note: null,
+                    reported_by_member_id: debtorMemberId,
+                  },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === 'notifications') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({
+                data: [
+                  {
+                    id: 'notif-rej-1',
+                    settlement_id: 'set-rej-1',
+                    group_id: testGroupId,
+                    initiator_member_id: debtorMemberId,
+                    initiator_name_snapshot: 'Shubham',
+                    notification_recipient_member_id: creditorMemberId,
+                    counterparty_name_snapshot: 'Meera',
+                    amount_paise: 5000,
+                    payment_method: 'CASH',
+                    note: null,
+                    status: 'PENDING_CONFIRMATION',
+                    created_at: '2026-11-30T09:30:00.000Z',
+                    resolved_at: null,
+                  },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    });
+
+    const groupsForCreditor: groupService.GroupsWithMembers = {
+      groups: [
+        {
+          id: testGroupId,
+          name: 'Office Carpool',
+          memberCount: 2,
+          direction: 'receive',
+          amountInr: 50,
+          lastRideLabel: 'Morning Ride',
+        },
+      ],
+      members: [
+        {
+          id: debtorMemberId,
+          groupId: testGroupId,
+          name: 'Shubham',
+          isCurrentUser: false,
+          direction: 'give',
+          amountInr: 50,
+          role: 'MEMBER',
+        },
+        {
+          id: creditorMemberId,
+          groupId: testGroupId,
+          name: 'Meera',
+          isCurrentUser: true,
+          direction: 'receive',
+          amountInr: 50,
+          role: 'ADMIN',
+        },
+      ],
+    };
+
+    const user = userEvent.setup();
+    vi.spyOn(groupService, 'fetchGroupsWithMembers').mockResolvedValue(groupsForCreditor);
+    const rejectSpy = vi.spyOn(groupService, 'rejectPayment').mockImplementation(async () => {
+      currentSettlementStatus = 'REJECTED';
+      return {
+        settlementId: 'set-rej-1',
+        groupId: testGroupId,
+        status: 'REJECTED',
+        amountPaise: 5000,
+      };
+    });
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>,
+    );
+
+    const rejectBtn = await screen.findByRole('button', { name: /Reject \/ Not Received/i });
+    await user.click(rejectBtn);
+
+    await waitFor(() => {
+      expect(rejectSpy).toHaveBeenCalledTimes(1);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Rejected')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Confirm Received/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Reject \/ Not Received/i })).toBeNull();
+    });
+  });
 });

@@ -119,6 +119,23 @@ describe('LinkedAccounts', () => {
     expect(linkedLabels).toHaveLength(2);
   });
 
+  // ── Google only → unlinked phone row is omitted ────────────────────────────
+
+  it('omits the Phone row and optional label when phone is not linked', async () => {
+    mockIdentities([googleIdentity()]);
+    renderLinkedAccounts();
+
+    await waitFor(() => {
+      expect(screen.getByText('Google')).toBeInTheDocument();
+    });
+
+    // Unlinked phone row, 'Optional · Not required', and 'Optional' badge should not be present
+    expect(screen.queryByText('Phone')).toBeNull();
+    expect(screen.queryByText(/optional/i)).toBeNull();
+    // Only Google should show 'Linked'
+    expect(screen.getAllByText('Linked')).toHaveLength(1);
+  });
+
   // ── Missing session → linking blocked ─────────────────────────────────────
 
   it('shows an error and does not call linkIdentity when userId is null', async () => {

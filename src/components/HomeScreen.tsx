@@ -1,4 +1,4 @@
-﻿import { useState, useRef, type FormEvent, type ChangeEvent } from 'react';
+import { useState, useRef, type FormEvent, type ChangeEvent } from 'react';
 import {
   formatInr,
   getTimeBasedGreeting,
@@ -43,12 +43,12 @@ export interface HomeScreenProps {
     groupId: string,
     settlementId: string,
     actorMemberId: string,
-  ) => void;
+  ) => void | Promise<void>;
   onRejectPayment?: (
     groupId: string,
     settlementId: string,
     actorMemberId: string,
-  ) => void;
+  ) => void | Promise<void>;
   onSelectGroup: (groupId: string) => void;
   onCreateGroup?: (
     name: string,

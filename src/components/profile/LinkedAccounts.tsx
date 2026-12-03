@@ -343,32 +343,28 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
 
       {identityStatus === 'ready' && (
         <ul className="space-y-3" aria-label="Linked identity providers">
-          {/* Phone (optional when signed in with Google) */}
-          <li className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <span
-                aria-hidden="true"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-sm"
-              >
-                📱
-              </span>
-              <div>
-                <p className="text-sm font-medium text-[var(--text-primary)]">Phone</p>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  {isPhoneLinked
-                    ? isGoogleLinked
+          {/* Phone (only rendered if user has a verified/linked mobile number) */}
+          {isPhoneLinked && (
+            <li className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-subtle)] text-sm"
+                >
+                  📱
+                </span>
+                <div>
+                  <p className="text-sm font-medium text-[var(--text-primary)]">Phone</p>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    {isGoogleLinked
                       ? 'Verified mobile number'
-                      : 'Primary account'
-                    : 'Optional · Not required'}
-                </p>
+                      : 'Primary account'}
+                  </p>
+                </div>
               </div>
-            </div>
-            {isPhoneLinked ? (
               <span className="text-xs font-medium text-[var(--text-secondary)]">Linked</span>
-            ) : (
-              <span className="text-xs font-medium text-[var(--text-secondary)]">Optional</span>
-            )}
-          </li>
+            </li>
+          )}
 
           {/* Google */}
           <li className="flex items-center justify-between gap-3">

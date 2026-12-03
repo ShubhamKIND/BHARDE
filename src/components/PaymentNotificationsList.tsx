@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import type { PaymentMethod, PaymentNotification } from '../types/finance';
 import { formatPaiseToInr } from '../utils/money';
 import { CheckCircleIcon, ClockIcon, XCircleIcon } from './Icons';
@@ -10,12 +11,37 @@ interface PaymentNotificationsListProps {
     groupId: string,
     settlementId: string,
     actorMemberId: string,
-  ) => void;
+  ) => void | Promise<void>;
   onRejectPayment: (
     groupId: string,
     settlementId: string,
     actorMemberId: string,
-  ) => void;
+  ) => void | Promise<void>;
+}
+
+function ActionSpinner() {
+  return (
+    <svg
+      aria-hidden="true"
+      className="h-3.5 w-3.5 animate-spin"
+      fill="none"
+      viewBox="0 0 24 24"
+    >
+      <circle
+        className="opacity-25"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="4"
+      />
+      <path
+        className="opacity-75"
+        fill="currentColor"
+        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+      />
+    </svg>
+  );
 }
 
 function formatMethodLabel(method: PaymentMethod): string {
@@ -40,9 +66,58 @@ export function PaymentNotificationsList({
   onConfirmPayment,
   onRejectPayment,
 }: PaymentNotificationsListProps) {
+  const [inFlightOps, setInFlightOps] = useState<
+    Record<string, 'confirming' | 'rejecting'>
+  >({});
+  const inFlightRef = useRef<Record<string, boolean>>({});
+
   if (notifications.length === 0) {
     return null;
   }
+
+  const handleConfirm = async (
+    groupId: string,
+    settlementId: string,
+    memberId: string,
+  ) => {
+    if (inFlightRef.current[settlementId] || inFlightOps[settlementId]) return;
+    inFlightRef.current[settlementId] = true;
+    setInFlightOps((prev) => ({ ...prev, [settlementId]: 'confirming' }));
+    try {
+      await Promise.resolve(onConfirmPayment(groupId, settlementId, memberId));
+    } catch {
+      // Callers (e.g. App.tsx) handle and surface errors; prevent unhandled rejection here.
+    } finally {
+      delete inFlightRef.current[settlementId];
+      setInFlightOps((prev) => {
+        const next = { ...prev };
+        delete next[settlementId];
+        return next;
+      });
+    }
+  };
+
+  const handleReject = async (
+    groupId: string,
+    settlementId: string,
+    memberId: string,
+  ) => {
+    if (inFlightRef.current[settlementId] || inFlightOps[settlementId]) return;
+    inFlightRef.current[settlementId] = true;
+    setInFlightOps((prev) => ({ ...prev, [settlementId]: 'rejecting' }));
+    try {
+      await Promise.resolve(onRejectPayment(groupId, settlementId, memberId));
+    } catch {
+      // Callers (e.g. App.tsx) handle and surface errors; prevent unhandled rejection here.
+    } finally {
+      delete inFlightRef.current[settlementId];
+      setInFlightOps((prev) => {
+        const next = { ...prev };
+        delete next[settlementId];
+        return next;
+      });
+    }
+  };
 
   return (
     <ul className="editorial-card m-0 list-none divide-y divide-[var(--border-default)] p-0">
@@ -70,6 +145,11 @@ export function PaymentNotificationsList({
                   icon: <ClockIcon className="h-3.5 w-3.5 shrink-0" />,
                   cls: 'border-[var(--color-warning-amber)]/25 bg-[var(--color-warning-amber)]/10 text-[var(--color-warning-amber)]',
                 };
+
+        const opState = inFlightOps[n.settlementId];
+        const isActionInFlight = Boolean(opState);
+        const isConfirming = opState === 'confirming';
+        const isRejecting = opState === 'rejecting';
 
         return (
           <li key={n.id} className="space-y-3 px-4 py-4 sm:px-5">
@@ -120,20 +200,44 @@ export function PaymentNotificationsList({
                 <button
                   type="button"
                   onClick={() =>
-                    onRejectPayment(n.groupId, n.settlementId, currentMemberId)
+                    void handleReject(
+                      n.groupId,
+                      n.settlementId,
+                      currentMemberId,
+                    )
                   }
-                  className="inline-flex min-h-12 items-center justify-center rounded-[var(--radius-button)] border border-[var(--border-default)] px-3.5 py-2 text-xs font-semibold text-[var(--color-to-give)] transition-colors hover:bg-[var(--bg-to-give)]"
+                  disabled={isActionInFlight}
+                  className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-[var(--radius-button)] border border-[var(--border-default)] px-3.5 py-2 text-xs font-semibold text-[var(--color-to-give)] transition-colors hover:bg-[var(--bg-to-give)] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Reject / Not Received
+                  {isRejecting ? (
+                    <>
+                      <ActionSpinner />
+                      <span>Rejecting…</span>
+                    </>
+                  ) : (
+                    'Reject / Not Received'
+                  )}
                 </button>
                 <button
                   type="button"
                   onClick={() =>
-                    onConfirmPayment(n.groupId, n.settlementId, currentMemberId)
+                    void handleConfirm(
+                      n.groupId,
+                      n.settlementId,
+                      currentMemberId,
+                    )
                   }
-                  className="inline-flex min-h-12 items-center justify-center rounded-[var(--radius-button)] bg-[var(--color-ink-black)] px-4 py-2 text-xs font-semibold text-[var(--color-card-white)] transition-opacity hover:opacity-90"
+                  disabled={isActionInFlight}
+                  className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-[var(--radius-button)] bg-[var(--color-ink-black)] px-4 py-2 text-xs font-semibold text-[var(--color-card-white)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Confirm Received
+                  {isConfirming ? (
+                    <>
+                      <ActionSpinner />
+                      <span>Confirming…</span>
+                    </>
+                  ) : (
+                    'Confirm Received'
+                  )}
                 </button>
               </div>
             )}

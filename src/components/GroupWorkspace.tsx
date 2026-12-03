@@ -44,12 +44,12 @@ interface GroupWorkspaceProps {
     groupId: string,
     settlementId: string,
     actorMemberId: string,
-  ) => void;
+  ) => void | Promise<void>;
   onRejectPayment?: (
     groupId: string,
     settlementId: string,
     actorMemberId: string,
-  ) => void;
+  ) => void | Promise<void>;
   onLeaveGroup?: (groupId: string, idempotencyKey?: string) => Promise<unknown>;
   onRemoveMember?: (groupId: string, targetMemberId: string, idempotencyKey?: string) => Promise<unknown>;
   onChangeMemberRole?: (groupId: string, targetMemberId: string, newRole: 'ADMIN' | 'MEMBER', idempotencyKey?: string) => Promise<unknown>;

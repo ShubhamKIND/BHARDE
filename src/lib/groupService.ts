@@ -1695,24 +1695,40 @@ export async function fetchGroupFinancials(
     };
   });
 
+  const settlementStatusById = new Map<string, SettlementRecord['status']>();
+  for (const s of settlements) {
+    settlementStatusById.set(s.id, s.status);
+  }
+
   const notifications: PaymentNotification[] = (notificationsRes.data ?? [])
     .filter((n) => n.settlement_id !== null)
-    .map((n) => ({
-      id: n.id,
-      settlementId: n.settlement_id as string,
-      groupId: n.group_id,
-      groupName: '', // Reducer or view attaches group name if needed
-      payerMemberId: n.initiator_member_id,
-      payerNameSnapshot: n.initiator_name_snapshot,
-      recipientMemberId: n.notification_recipient_member_id,
-      recipientNameSnapshot: n.counterparty_name_snapshot,
-      amountPaise: Number(n.amount_paise),
-      paymentMethod: n.payment_method as PaymentMethod,
-      note: n.note ?? undefined,
-      status: n.status as PaymentNotification['status'],
-      createdAtIso: n.created_at,
-      resolvedAtIso: n.resolved_at ?? undefined,
-    }));
+    .map((n) => {
+      const settlementId = n.settlement_id as string;
+      const linkedStatus = settlementStatusById.get(settlementId);
+      const effectiveStatus: PaymentNotification['status'] =
+        linkedStatus === 'CONFIRMED'
+          ? 'CONFIRMED'
+          : linkedStatus === 'REJECTED'
+            ? 'REJECTED'
+            : (n.status as PaymentNotification['status']);
+
+      return {
+        id: n.id,
+        settlementId,
+        groupId: n.group_id,
+        groupName: '', // Reducer or view attaches group name if needed
+        payerMemberId: n.initiator_member_id,
+        payerNameSnapshot: n.initiator_name_snapshot,
+        recipientMemberId: n.notification_recipient_member_id,
+        recipientNameSnapshot: n.counterparty_name_snapshot,
+        amountPaise: Number(n.amount_paise),
+        paymentMethod: n.payment_method as PaymentMethod,
+        note: n.note ?? undefined,
+        status: effectiveStatus,
+        createdAtIso: n.created_at,
+        resolvedAtIso: n.resolved_at ?? undefined,
+      };
+    });
 
   return {
     groupId,

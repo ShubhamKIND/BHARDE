@@ -831,11 +831,12 @@ function App() {
       return;
     }
 
+    const inFlightKey = `settlement:${settlementId}`;
     const opLockKey = `confirm:${settlementId}`;
-    if (inFlightPaymentOpsRef.current[opLockKey]) {
+    if (inFlightPaymentOpsRef.current[inFlightKey]) {
       return;
     }
-    inFlightPaymentOpsRef.current[opLockKey] = true;
+    inFlightPaymentOpsRef.current[inFlightKey] = true;
     dispatch({ type: 'CLEAR_ERROR' });
 
     let opKey = paymentOpKeysRef.current[opLockKey];
@@ -851,7 +852,7 @@ function App() {
       });
 
       delete paymentOpKeysRef.current[opLockKey];
-      void fetchFinancialsForGroup(groupId, currentUserId);
+      await fetchFinancialsForGroup(groupId, currentUserId);
     } catch (err: unknown) {
       const message =
         err instanceof Error
@@ -859,7 +860,7 @@ function App() {
           : 'Failed to confirm payment. Please try again.';
       dispatch({ type: 'SET_ERROR', error: message });
     } finally {
-      delete inFlightPaymentOpsRef.current[opLockKey];
+      delete inFlightPaymentOpsRef.current[inFlightKey];
     }
   };
 
@@ -874,11 +875,12 @@ function App() {
       return;
     }
 
+    const inFlightKey = `settlement:${settlementId}`;
     const opLockKey = `reject:${settlementId}`;
-    if (inFlightPaymentOpsRef.current[opLockKey]) {
+    if (inFlightPaymentOpsRef.current[inFlightKey]) {
       return;
     }
-    inFlightPaymentOpsRef.current[opLockKey] = true;
+    inFlightPaymentOpsRef.current[inFlightKey] = true;
     dispatch({ type: 'CLEAR_ERROR' });
 
     let opKey = paymentOpKeysRef.current[opLockKey];
@@ -894,7 +896,7 @@ function App() {
       });
 
       delete paymentOpKeysRef.current[opLockKey];
-      void fetchFinancialsForGroup(groupId, currentUserId);
+      await fetchFinancialsForGroup(groupId, currentUserId);
     } catch (err: unknown) {
       const message =
         err instanceof Error
@@ -902,7 +904,7 @@ function App() {
           : 'Failed to reject payment. Please try again.';
       dispatch({ type: 'SET_ERROR', error: message });
     } finally {
-      delete inFlightPaymentOpsRef.current[opLockKey];
+      delete inFlightPaymentOpsRef.current[inFlightKey];
     }
   };
 

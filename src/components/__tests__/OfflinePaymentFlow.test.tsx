@@ -5,10 +5,10 @@
  */
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useReducer } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MOCK_GROUP_MEMBERS } from '../../data/mockData';
 import { appFinancialReducer, createInitialAppState } from '../../utils/appReducer';
 import { deriveGroupProjection } from '../../utils/projections';
@@ -159,5 +159,114 @@ describe('Offline Payment UI Flow (Payer reports -> Receiver confirms/rejects)',
       screen.getByText(/Marked as not received by Meera/i),
     ).toBeVisible();
     expect(screen.getByText(/Available: ₹100/i)).toBeVisible();
+  });
+
+  it('prevents duplicate confirmation actions while request is in flight and clears state on completion', async () => {
+    const user = userEvent.setup();
+    let resolveConfirm: () => void = () => {};
+    const confirmPromise = new Promise<void>((resolve) => {
+      resolveConfirm = resolve;
+    });
+    const confirmSpy = vi.fn().mockReturnValue(confirmPromise);
+
+    const mockNotifs = [
+      {
+        id: 'notif-flight-1',
+        settlementId: 'set-flight-1',
+        groupId: 'college-friends',
+        groupName: 'College Friends',
+        payerMemberId: 'mem-cf-1',
+        payerNameSnapshot: 'Shubham',
+        recipientMemberId: 'mem-cf-2',
+        recipientNameSnapshot: 'Meera',
+        amountPaise: 4000,
+        paymentMethod: 'CASH' as const,
+        status: 'PENDING_CONFIRMATION' as const,
+        createdAtIso: '2026-11-28T13:00:00.000Z',
+      },
+    ];
+
+    render(
+      <PaymentNotificationsList
+        notifications={mockNotifs}
+        currentUserMemberIdsByGroup={{ 'college-friends': 'mem-cf-2' }}
+        onConfirmPayment={confirmSpy}
+        onRejectPayment={vi.fn()}
+      />,
+    );
+
+    const confirmBtn = screen.getByRole('button', { name: /Confirm Received/i });
+    const rejectBtn = screen.getByRole('button', { name: /Reject \/ Not Received/i });
+
+    // Click confirm once
+    await user.click(confirmBtn);
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+
+    // Both buttons should now be disabled and show loading state
+    expect(confirmBtn).toBeDisabled();
+    expect(rejectBtn).toBeDisabled();
+    expect(screen.getByText(/Confirming…/i)).toBeInTheDocument();
+
+    // Click again while in-flight — should not call confirmSpy again
+    await user.click(confirmBtn);
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+
+    // Resolve the promise
+    resolveConfirm();
+    await waitFor(() => {
+      expect(confirmBtn).not.toBeDisabled();
+      expect(screen.queryByText(/Confirming…/i)).toBeNull();
+    });
+  });
+
+  it('clears loading state via finally when action fails', async () => {
+    const user = userEvent.setup();
+    let rejectAction: (err: Error) => void = () => {};
+    const rejectPromise = new Promise<void>((_, reject) => {
+      rejectAction = reject;
+    });
+    const confirmSpy = vi.fn().mockReturnValue(rejectPromise);
+
+    const mockNotifs = [
+      {
+        id: 'notif-flight-2',
+        settlementId: 'set-flight-2',
+        groupId: 'college-friends',
+        groupName: 'College Friends',
+        payerMemberId: 'mem-cf-1',
+        payerNameSnapshot: 'Shubham',
+        recipientMemberId: 'mem-cf-2',
+        recipientNameSnapshot: 'Meera',
+        amountPaise: 4000,
+        paymentMethod: 'CASH' as const,
+        status: 'PENDING_CONFIRMATION' as const,
+        createdAtIso: '2026-11-28T13:00:00.000Z',
+      },
+    ];
+
+    render(
+      <PaymentNotificationsList
+        notifications={mockNotifs}
+        currentUserMemberIdsByGroup={{ 'college-friends': 'mem-cf-2' }}
+        onConfirmPayment={confirmSpy}
+        onRejectPayment={vi.fn()}
+      />,
+    );
+
+    const confirmBtn = screen.getByRole('button', { name: /Confirm Received/i });
+    await user.click(confirmBtn);
+
+    expect(confirmBtn).toBeDisabled();
+    expect(screen.getByText(/Confirming…/i)).toBeInTheDocument();
+
+    // Reject the promise with an error
+    rejectAction(new Error('Network error'));
+
+    // Should clear loading and restore button
+    await waitFor(() => {
+      expect(confirmBtn).not.toBeDisabled();
+      expect(screen.queryByText(/Confirming…/i)).toBeNull();
+    });
   });
 });
