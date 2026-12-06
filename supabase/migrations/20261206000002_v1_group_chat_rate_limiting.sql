@@ -10,13 +10,14 @@
 --   3. Serializes concurrent inserts for the same group and sender using transaction-
 --      scoped advisory lock: pg_advisory_xact_lock(hashtext('chat_rate:' || group_id || ':' || uid)),
 --      preventing race conditions under multi-tab / automated bursts.
---   4. Bypasses the rate limit check when NEW.client_nonce is already present for
+--   4. Obtains authoritative consistent timestamp via clock_timestamp() after acquiring
+--      the advisory lock for both message timestamp and rolling window cutoff.
+--   5. Bypasses the rate limit check when NEW.client_nonce is already present for
 --      the (group_id, sender_user_id), allowing the insert to reach the unique
 --      constraint (uq_group_messages_group_sender_nonce) and raise error code '23505'.
---      This preserves idempotent retry recovery in chatService.ts without 429 false positives.
---   5. Employs standard PostgreSQL custom error code 'P0429' (mapped to HTTP 429 /
+--   6. Employs standard PostgreSQL custom error code 'P0429' (mapped to HTTP 429 /
 --      rate_limit failure in client chatService).
---   6. Preserves existing V1 immutability, RLS, and security invoker guarantees.
+--   7. Preserves existing V1 immutability, RLS, and security invoker guarantees.
 --
 -- Financial Isolation Guarantee:
 --   Does NOT modify rides, ride_shares, settlements, settlement_allocations,
@@ -71,21 +72,12 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
-  -- Authoritatively stamp identity, snapshot, and server timestamp.
-  NEW.sender_user_id := v_uid;
-  NEW.sender_member_id := v_member.id;
-  NEW.sender_name_snapshot := COALESCE(
-    NULLIF(pg_catalog.btrim(v_member.display_name_override), ''),
-    pg_catalog.btrim(v_member.display_name)
-  );
-  NEW.created_at := pg_catalog.now();
-
   IF NEW.body IS NOT NULL THEN
     NEW.body := pg_catalog.btrim(NEW.body, E' \t\r\n');
   END IF;
 
   -- --------------------------------------------------------------------------
-  -- Concurrency-Safe Rate Limiting (20 messages / 60 seconds per group & sender)
+  -- Concurrency-Safe Rate Limiting & Consistent Timestamping
   -- --------------------------------------------------------------------------
   -- 1. Serialize concurrent requests for this (group_id, sender_user_id) pair
   --    within the transaction. The lock automatically releases on COMMIT or ROLLBACK.
@@ -95,7 +87,10 @@ BEGIN
     )
   );
 
-  -- 2. Idempotency bypass: If this exact client_nonce has already been recorded
+  -- 2. Obtain authoritative consistent timestamp after acquiring advisory lock.
+  NEW.created_at := pg_catalog.clock_timestamp();
+
+  -- 3. Idempotency bypass: If this exact client_nonce has already been recorded
   --    for this sender in this group, do NOT trip the rate limit. Instead, allow
   --    the insert to proceed to the unique index uq_group_messages_group_sender_nonce,
   --    which raises 23505 (unique_violation). The client chatService catches 23505
@@ -112,13 +107,14 @@ BEGIN
     END IF;
   END IF;
 
-  -- 3. Count messages created by this sender in this group in the last 60 seconds.
+  -- 4. Count messages created by this sender in this group in the last 60 seconds
+  --    using the consistent authoritative timestamp cutoff.
   SELECT pg_catalog.count(*)
   INTO v_recent_count
   FROM public.group_messages gm
   WHERE gm.group_id = NEW.group_id
     AND gm.sender_user_id = v_uid
-    AND gm.created_at >= (pg_catalog.now() - interval '1 minute');
+    AND gm.created_at >= (NEW.created_at - interval '1 minute');
 
   IF v_recent_count >= 20 THEN
     RAISE EXCEPTION 'RATE_LIMIT_EXCEEDED: You may send at most 20 messages per minute in this group.'
@@ -133,4 +129,4 @@ REVOKE ALL ON FUNCTION private.derive_group_message_sender()
   FROM PUBLIC, anon, authenticated;
 
 COMMENT ON FUNCTION private.derive_group_message_sender() IS
-  'SECURITY INVOKER BEFORE INSERT trigger for public.group_messages. Enforces active sender derivation, advisory-locked 20 msg/min rate limiting with idempotency bypass, and trimming.';
+  'SECURITY INVOKER BEFORE INSERT trigger for public.group_messages. Enforces active sender derivation, advisory-locked 20 msg/min rate limiting with clock_timestamp(), idempotency bypass, and trimming.';

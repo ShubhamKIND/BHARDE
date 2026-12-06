@@ -24,6 +24,7 @@ DO $$
 DECLARE
   v_idx_exists boolean;
   v_prosecdef boolean;
+  v_public_exec_count integer;
 BEGIN
   -- Verify covering index exists
   SELECT EXISTS (
@@ -50,10 +51,17 @@ BEGIN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: derive_group_message_sender must be SECURITY INVOKER';
   END IF;
 
-  -- Verify execute privilege revoked
-  IF has_function_privilege('public', 'private.derive_group_message_sender()', 'EXECUTE')
-     OR has_function_privilege('anon', 'private.derive_group_message_sender()', 'EXECUTE')
-     OR has_function_privilege('authenticated', 'private.derive_group_message_sender()', 'EXECUTE') THEN
+  -- Verify execute privilege revoked from PUBLIC / anon / authenticated
+  SELECT count(*)
+  INTO v_public_exec_count
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace,
+       LATERAL pg_catalog.aclexplode(p.proacl) acl
+  WHERE n.nspname = 'private'
+    AND p.proname = 'derive_group_message_sender'
+    AND acl.grantee IN (0, 'public'::regrole, 'anon'::regrole, 'authenticated'::regrole);
+
+  IF v_public_exec_count > 0 THEN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: unprivileged roles must NOT have EXECUTE on private.derive_group_message_sender()';
   END IF;
 
@@ -74,12 +82,16 @@ DECLARE
   v_member_b1 uuid := gen_random_uuid();
   v_member_a2 uuid := gen_random_uuid();
   v_nonce_first uuid := gen_random_uuid();
-  v_nonce_retry uuid;
-  v_msg_id uuid;
   i integer;
   v_rate_limit_tripped boolean := false;
   v_idempotent_retry_tripped_23505 boolean := false;
 BEGIN
+  -- Satisfy Supabase Auth foreign key constraint on auth.users for test profiles
+  INSERT INTO auth.users (id, email)
+  VALUES
+    (v_user_a, 'user_a_' || v_user_a || '@example.com'),
+    (v_user_b, 'user_b_' || v_user_b || '@example.com');
+
   -- Seed test profiles
   INSERT INTO public.profiles (id, display_name)
   VALUES
