@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# ============================================================================
+# BHARDE. V1 — True Concurrency & Race Condition Test Harness for Phase C7
+# ============================================================================
+# Purpose:
+#   Validates true PostgreSQL session-level concurrency for group chat rate limiting
+#   and idempotent duplicate nonce recovery.
+#
+# Prerequisites:
+#   - Bash shell environment
+#   - PostgreSQL client CLI (`psql`)
+#   - Disposable test database connection string set via DATABASE_URL environment variable.
+#     (Example: postgresql://postgres:postgres@127.0.0.1:54322/postgres)
+#
+# Safety Guarantee:
+#   - NEVER run against production Supabase project (kofhqrljewzcplsmetdn).
+#   - Uses isolated disposable test accounts, groups, and cleanup routines.
+# ============================================================================
+
+set -euo pipefail
+
+DATABASE_URL="${DATABASE_URL:-}"
+
+if [ -z "${DATABASE_URL}" ]; then
+  echo "Error: DATABASE_URL environment variable is not set."
+  echo "Usage: DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres' ./v1_group_chat_true_concurrency.sh"
+  exit 1
+fi
+
+echo "=== BHARDE Phase C7: True Concurrency Test Harness ==="
+echo "Target Database: [Redacted for Safety]"
+
+# Test Setup: Create disposable test user, group, and membership
+SETUP_SQL="
+BEGIN;
+CREATE TEMP TABLE test_state (
+  user_id uuid DEFAULT gen_random_uuid(),
+  group_id uuid DEFAULT gen_random_uuid(),
+  member_id uuid DEFAULT gen_random_uuid(),
+  nonce_duplicate uuid DEFAULT gen_random_uuid()
+);
+INSERT INTO test_state DEFAULT VALUES;
+SELECT user_id || '|' || group_id || '|' || member_id || '|' || nonce_duplicate FROM test_state;
+"
+
+echo "Setting up disposable test fixture..."
+FIXTURE_INFO=$(psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -t -A -c "${SETUP_SQL}" | tail -n 1)
+IFS='|' read -r TEST_USER_ID TEST_GROUP_ID TEST_MEMBER_ID TEST_NONCE_DUP <<< "${FIXTURE_INFO}"
+
+echo "Disposable Test User: ${TEST_USER_ID}"
+echo "Disposable Test Group: ${TEST_GROUP_ID}"
+
+# Seed 19 messages sequentially so the next insert hits the 20 msg/min ceiling
+SEED_SQL="
+INSERT INTO public.profiles (id, display_name) VALUES ('${TEST_USER_ID}', 'Concurrency User');
+INSERT INTO public.groups (id, name, created_by) VALUES ('${TEST_GROUP_ID}', 'Concurrency Group', '${TEST_USER_ID}');
+INSERT INTO public.group_members (id, group_id, user_id, display_name) VALUES ('${TEST_MEMBER_ID}', '${TEST_GROUP_ID}', '${TEST_USER_ID}', 'Concurrency User');
+
+-- Seed 19 messages
+DO \$\$
+DECLARE
+  i int;
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', '${TEST_USER_ID}', true);
+  PERFORM set_config('role', 'authenticated', true);
+  FOR i IN 1..19 LOOP
+    INSERT INTO public.group_messages (group_id, body, client_nonce)
+    VALUES ('${TEST_GROUP_ID}', 'Seed message ' || i, gen_random_uuid());
+  END LOOP;
+END;
+\$\$;
+"
+
+psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -c "${SEED_SQL}" > /dev/null
+echo "Successfully seeded 19 messages for rate-limit threshold test."
+
+# ----------------------------------------------------------------------------
+# Test 1: Rate Limit Race (20 messages/min ceiling)
+# ----------------------------------------------------------------------------
+echo "Running Test 1: Racing two simultaneous message inserts at the 20 msg/min boundary..."
+
+RACE_SQL_1="
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '${TEST_USER_ID}', true);
+INSERT INTO public.group_messages (group_id, body, client_nonce)
+VALUES ('${TEST_GROUP_ID}', 'Concurrent Race Message A', gen_random_uuid());
+"
+
+RACE_SQL_2="
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '${TEST_USER_ID}', true);
+INSERT INTO public.group_messages (group_id, body, client_nonce)
+VALUES ('${TEST_GROUP_ID}', 'Concurrent Race Message B', gen_random_uuid());
+"
+
+# Spawn parallel background psql sessions
+psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -c "${RACE_SQL_1}" > /tmp/race_1_out.log 2>&1 &
+PID_1=$!
+
+psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -c "${RACE_SQL_2}" > /tmp/race_2_out.log 2>&1 &
+PID_2=$!
+
+# Wait for both background processes to finish
+set +e
+wait $PID_1
+EXIT_1=$?
+wait $PID_2
+EXIT_2=$?
+set -e
+
+OUT_1=$(cat /tmp/race_1_out.log)
+OUT_2=$(cat /tmp/race_2_out.log)
+
+echo "Session 1 Exit: ${EXIT_1} | Output: ${OUT_1}"
+echo "Session 2 Exit: ${EXIT_2} | Output: ${OUT_2}"
+
+SUCCESS_COUNT=0
+RATELIMIT_COUNT=0
+
+if [ ${EXIT_1} -eq 0 ]; then SUCCESS_COUNT=$((SUCCESS_COUNT + 1)); fi
+if [ ${EXIT_2} -eq 0 ]; then SUCCESS_COUNT=$((SUCCESS_COUNT + 1)); fi
+
+if echo "${OUT_1}" | grep -q "P0429"; then RATELIMIT_COUNT=$((RATELIMIT_COUNT + 1)); fi
+if echo "${OUT_2}" | grep -q "P0429"; then RATELIMIT_COUNT=$((RATELIMIT_COUNT + 1)); fi
+
+echo "Test 1 Summary: Successes=${SUCCESS_COUNT}, RateLimited(P0429)=${RATELIMIT_COUNT}"
+
+if [ ${SUCCESS_COUNT} -ne 1 ] || [ ${RATELIMIT_COUNT} -ne 1 ]; then
+  echo "CONCURRENCY_TEST_1_FAILED: Expected exactly 1 success and 1 P0429 rate limit violation."
+  exit 1
+fi
+echo "Test 1 PASSED: Advisory lock correctly serialized concurrent inserts and enforced rate limit."
+
+# ----------------------------------------------------------------------------
+# Test 2: Duplicate client_nonce Idempotency Race
+# ----------------------------------------------------------------------------
+echo "Running Test 2: Racing two simultaneous inserts with identical client_nonce..."
+
+NONCE_RACE_SQL_1="
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '${TEST_USER_ID}', true);
+INSERT INTO public.group_messages (group_id, body, client_nonce)
+VALUES ('${TEST_GROUP_ID}', 'Duplicate Nonce Attempt 1', '${TEST_NONCE_DUP}');
+"
+
+NONCE_RACE_SQL_2="
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '${TEST_USER_ID}', true);
+INSERT INTO public.group_messages (group_id, body, client_nonce)
+VALUES ('${TEST_GROUP_ID}', 'Duplicate Nonce Attempt 2', '${TEST_NONCE_DUP}');
+"
+
+psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -c "${NONCE_RACE_SQL_1}" > /tmp/nonce_1_out.log 2>&1 &
+PID_3=$!
+
+psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -c "${NONCE_RACE_SQL_2}" > /tmp/nonce_2_out.log 2>&1 &
+PID_4=$!
+
+set +e
+wait $PID_3
+EXIT_3=$?
+wait $PID_4
+EXIT_4=$?
+set -e
+
+NONCE_OUT_1=$(cat /tmp/nonce_1_out.log)
+NONCE_OUT_2=$(cat /tmp/nonce_2_out.log)
+
+echo "Nonce Session 1 Exit: ${EXIT_3} | Output: ${NONCE_OUT_1}"
+echo "Nonce Session 2 Exit: ${EXIT_4} | Output: ${NONCE_OUT_2}"
+
+NONCE_SUCCESS_COUNT=0
+UNIQUE_FAIL_COUNT=0
+
+if [ ${EXIT_3} -eq 0 ]; then NONCE_SUCCESS_COUNT=$((NONCE_SUCCESS_COUNT + 1)); fi
+if [ ${EXIT_4} -eq 0 ]; then NONCE_SUCCESS_COUNT=$((NONCE_SUCCESS_COUNT + 1)); fi
+
+if echo "${NONCE_OUT_1}" | grep -q "23505"; then UNIQUE_FAIL_COUNT=$((UNIQUE_FAIL_COUNT + 1)); fi
+if echo "${NONCE_OUT_2}" | grep -q "23505"; then UNIQUE_FAIL_COUNT=$((UNIQUE_FAIL_COUNT + 1)); fi
+
+echo "Test 2 Summary: Successes=${NONCE_SUCCESS_COUNT}, UniqueViolation(23505)=${UNIQUE_FAIL_COUNT}"
+
+if [ ${NONCE_SUCCESS_COUNT} -ne 1 ] || [ ${UNIQUE_FAIL_COUNT} -ne 1 ]; then
+  echo "CONCURRENCY_TEST_2_FAILED: Expected exactly 1 success and 1 unique constraint violation (23505)."
+  exit 1
+fi
+echo "Test 2 PASSED: Unique index and trigger idempotency bypass correctly handled concurrent duplicate nonces."
+
+# Cleanup disposable test records
+CLEANUP_SQL="
+DELETE FROM public.group_messages WHERE group_id = '${TEST_GROUP_ID}';
+DELETE FROM public.group_members WHERE group_id = '${TEST_GROUP_ID}';
+DELETE FROM public.groups WHERE id = '${TEST_GROUP_ID}';
+DELETE FROM public.profiles WHERE id = '${TEST_USER_ID}';
+"
+psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -c "${CLEANUP_SQL}" > /dev/null
+echo "Disposable test data successfully cleaned up."
+
+echo "=== ALL TRUE CONCURRENCY TESTS PASSED SUCCESSFULLY ==="
