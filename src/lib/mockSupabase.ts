@@ -27,12 +27,13 @@ interface StoredInvite {
   created_at: string;
 }
 
-interface MockDbState {
+export interface MockDbState {
   currentUserId: string | null;
   profiles: Database['public']['Tables']['profiles']['Row'][];
   groups: Database['public']['Tables']['groups']['Row'][];
   group_members: Database['public']['Tables']['group_members']['Row'][];
   group_invites: StoredInvite[];
+  group_messages: Database['public']['Tables']['group_messages']['Row'][];
   rides: Database['public']['Tables']['rides']['Row'][];
   ride_shares: Database['public']['Tables']['ride_shares']['Row'][];
   ledger_entries: Database['public']['Tables']['ledger_entries']['Row'][];
@@ -57,6 +58,13 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function makeUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return '00000000-0000-4000-8000-' + Math.random().toString(16).slice(2, 14).padEnd(12, '0');
+}
+
 function createInitialState(): MockDbState {
   return {
     currentUserId: null,
@@ -64,6 +72,7 @@ function createInitialState(): MockDbState {
     groups: [],
     group_members: [],
     group_invites: [],
+    group_messages: [],
     rides: [],
     ride_shares: [],
     ledger_entries: [],
@@ -90,6 +99,7 @@ function loadState(): MockDbState {
         const normalized: MockDbState = {
           ...createInitialState(),
           ...parsed,
+          group_messages: parsed.group_messages ?? [],
           user_payment_details: parsed.user_payment_details ?? [],
           upiQrDataUrls: parsed.upiQrDataUrls ?? {},
         };
@@ -114,6 +124,27 @@ function saveState(state: MockDbState): void {
   } catch {
     // Ignore storage write errors
   }
+}
+
+export function resetMockSupabaseState(initial?: Partial<MockDbState>): MockDbState {
+  const next: MockDbState = {
+    ...createInitialState(),
+    ...initial,
+    group_messages: initial?.group_messages ? [...initial.group_messages] : [],
+  };
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage clear errors
+  }
+  saveState(next);
+  return next;
+}
+
+export function getMockSupabaseState(): MockDbState {
+  return loadState();
 }
 
 function syncUserDisplayName(state: MockDbState, userId: string, newName: string): void {
@@ -215,11 +246,125 @@ interface QueryResult<T> {
   status: number;
 }
 
+const TIMESTAMP_COLUMNS = new Set([
+  'created_at',
+  'updated_at',
+  'joined_at',
+  'left_at',
+  'ride_at',
+  'resolved_at',
+  'expires_at',
+  'revoked_at',
+  'read_at',
+]);
+
+function compareMockValues(column: string, a: unknown, b: unknown): number {
+  if (a === b) return 0;
+  if (a === null || a === undefined) return -1;
+  if (b === null || b === undefined) return 1;
+
+  if (typeof a === 'number' && typeof b === 'number') {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+
+  const aStr = String(a);
+  const bStr = String(b);
+
+  if (TIMESTAMP_COLUMNS.has(column)) {
+    const aMs = Date.parse(aStr);
+    const bMs = Date.parse(bStr);
+    if (!Number.isNaN(aMs) && !Number.isNaN(bMs) && aMs !== bMs) {
+      return aMs < bMs ? -1 : 1;
+    }
+  }
+
+  if (aStr < bStr) return -1;
+  if (aStr > bStr) return 1;
+  return 0;
+}
+
+function splitTopLevelPostgrestArgs(expr: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < expr.length; i += 1) {
+    const ch = expr[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')' && depth > 0) depth -= 1;
+    else if (ch === ',' && depth === 0) {
+      const part = expr.slice(start, i).trim();
+      if (part) parts.push(part);
+      start = i + 1;
+    }
+  }
+  const tail = expr.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+function parsePostgrestFilterNode<Row extends Record<string, unknown>>(
+  rawNode: string,
+): (row: Row) => boolean {
+  const node = rawNode.trim();
+  if (node.startsWith('and(') && node.endsWith(')')) {
+    const children = splitTopLevelPostgrestArgs(node.slice(4, -1)).map(
+      parsePostgrestFilterNode<Row>,
+    );
+    return (row) => children.every((fn) => fn(row));
+  }
+  if (node.startsWith('or(') && node.endsWith(')')) {
+    const children = splitTopLevelPostgrestArgs(node.slice(3, -1)).map(
+      parsePostgrestFilterNode<Row>,
+    );
+    return (row) => children.some((fn) => fn(row));
+  }
+
+  const firstDot = node.indexOf('.');
+  const secondDot = firstDot >= 0 ? node.indexOf('.', firstDot + 1) : -1;
+  if (firstDot <= 0 || secondDot <= firstDot + 1) {
+    throw new Error(`Unsupported PostgREST filter expression: ${node}`);
+  }
+
+  const column = node.slice(0, firstDot);
+  const operator = node.slice(firstDot + 1, secondDot);
+  const rawValue = node.slice(secondDot + 1);
+
+  switch (operator) {
+    case 'eq':
+      return (row) => compareMockValues(column, row[column], rawValue) === 0;
+    case 'neq':
+      return (row) => compareMockValues(column, row[column], rawValue) !== 0;
+    case 'lt':
+      return (row) => compareMockValues(column, row[column], rawValue) < 0;
+    case 'lte':
+      return (row) => compareMockValues(column, row[column], rawValue) <= 0;
+    case 'gt':
+      return (row) => compareMockValues(column, row[column], rawValue) > 0;
+    case 'gte':
+      return (row) => compareMockValues(column, row[column], rawValue) >= 0;
+    case 'is':
+      return (row) => {
+        if (rawValue === 'null') return row[column] === null;
+        if (rawValue === 'true') return row[column] === true;
+        if (rawValue === 'false') return row[column] === false;
+        return row[column] === rawValue;
+      };
+    default:
+      throw new Error(`Unsupported PostgREST filter operator: ${operator}`);
+  }
+}
+
+const GROUP_MESSAGES_ALLOWED_INSERT_COLS = new Set([
+  'group_id',
+  'body',
+  'client_nonce',
+]);
+
 class MockQueryBuilder<Row extends Record<string, unknown>> {
   private readonly table: TableName;
   private readonly stateProvider: () => MockDbState;
   private filters: Array<(row: Row) => boolean> = [];
-  private orderSpec: { column: string; ascending: boolean } | null = null;
+  private orderSpecs: Array<{ column: string; ascending: boolean }> = [];
   private limitCount: number | null = null;
   private operation: 'select' | 'update' | 'insert' | 'upsert' | 'delete' = 'select';
   private updatePayload: Partial<Row> | null = null;
@@ -265,6 +410,19 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
     return this;
   }
 
+  lt(column: string, value: unknown): this {
+    this.filters.push((row) => compareMockValues(column, row[column], value) < 0);
+    return this;
+  }
+
+  or(expression: string): this {
+    const branches = splitTopLevelPostgrestArgs(expression).map(
+      parsePostgrestFilterNode<Row>,
+    );
+    this.filters.push((row) => branches.some((fn) => fn(row)));
+    return this;
+  }
+
   is(column: string, value: unknown): this {
     this.filters.push((row) => row[column] === value);
     return this;
@@ -277,10 +435,10 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
   }
 
   order(column: string, options?: { ascending?: boolean }): this {
-    this.orderSpec = {
+    this.orderSpecs.push({
       column,
       ascending: options?.ascending ?? true,
-    };
+    });
     return this;
   }
 
@@ -321,6 +479,8 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
         return state.group_members as unknown as Row[];
       case 'group_invites':
         return state.group_invites as unknown as Row[];
+      case 'group_messages':
+        return state.group_messages as unknown as Row[];
       case 'rides':
         return state.rides as unknown as Row[];
       case 'ride_shares':
@@ -362,6 +522,23 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
       }
     }
 
+    if (
+      this.table === 'group_messages' &&
+      (this.operation === 'update' ||
+        this.operation === 'delete' ||
+        this.operation === 'upsert')
+    ) {
+      return {
+        data: null,
+        error: {
+          message:
+            'group_messages is immutable in V1: UPDATE, DELETE, and UPSERT operations are forbidden.',
+          code: '42501',
+        },
+        status: 403,
+      };
+    }
+
     if (this.operation === 'update' && this.updatePayload) {
       const updated: Row[] = [];
       for (const row of rows) {
@@ -384,6 +561,175 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
     }
 
     if (this.operation === 'insert' && this.insertPayload) {
+      if (this.table === 'group_messages') {
+        if (!userId) {
+          return {
+            data: null,
+            error: {
+              message:
+                'AUTH_REQUIRED: Authenticated user required to send group messages.',
+              code: '42501',
+            },
+            status: 401,
+          };
+        }
+
+        const staged: Database['public']['Tables']['group_messages']['Row'][] = [];
+        for (const item of this.insertPayload) {
+          for (const key of Object.keys(item)) {
+            if (
+              !GROUP_MESSAGES_ALLOWED_INSERT_COLS.has(key) &&
+              item[key] !== undefined
+            ) {
+              return {
+                data: null,
+                error: {
+                  message: 'permission denied for table group_messages',
+                  code: '42501',
+                },
+                status: 403,
+              };
+            }
+          }
+
+          const groupId =
+            typeof item.group_id === 'string' ? item.group_id.trim() : '';
+          if (!groupId) {
+            return {
+              data: null,
+              error: {
+                message: 'GROUP_ID_REQUIRED',
+                code: '23502',
+              },
+              status: 400,
+            };
+          }
+
+          const activeMember = state.group_members.find(
+            (m) =>
+              m.group_id === groupId &&
+              m.user_id === userId &&
+              m.left_at === null,
+          );
+          if (!activeMember) {
+            return {
+              data: null,
+              error: {
+                message:
+                  'NOT_ACTIVE_GROUP_MEMBER: Only active group members can send messages.',
+                code: '42501',
+              },
+              status: 403,
+            };
+          }
+
+          if (typeof item.body !== 'string') {
+            return {
+              data: null,
+              error: {
+                message: 'null value in column "body" violates not-null constraint',
+                code: '23502',
+              },
+              status: 400,
+            };
+          }
+
+          const trimmedBody = item.body.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+          if (trimmedBody.length < 1 || trimmedBody.length > 2000) {
+            return {
+              data: null,
+              error: {
+                message:
+                  'new row for relation "group_messages" violates check constraint "group_messages_body_check"',
+                code: '23514',
+              },
+              status: 400,
+            };
+          }
+
+          const overrideName =
+            typeof activeMember.display_name_override === 'string'
+              ? activeMember.display_name_override.trim()
+              : '';
+          const baseName = activeMember.display_name.trim();
+          const senderNameSnapshot =
+            overrideName.length > 0 ? overrideName : baseName;
+
+          const clientNonce =
+            item.client_nonce === undefined || item.client_nonce === null
+              ? null
+              : String(item.client_nonce);
+
+          if (clientNonce !== null) {
+            const hasDuplicate =
+              state.group_messages.some(
+                (m) =>
+                  m.group_id === groupId &&
+                  m.sender_user_id === userId &&
+                  m.client_nonce === clientNonce,
+              ) ||
+              staged.some(
+                (m) =>
+                  m.group_id === groupId &&
+                  m.sender_user_id === userId &&
+                  m.client_nonce === clientNonce,
+              );
+            if (hasDuplicate) {
+              return {
+                data: null,
+                error: {
+                  message:
+                    'duplicate key value violates unique constraint "uq_group_messages_group_sender_nonce"',
+                  code: '23505',
+                },
+                status: 409,
+              };
+            }
+          }
+
+          // Rate limit check: max 20 messages per sender per group per rolling minute (60 seconds).
+          // Existing duplicate nonces take precedence above so idempotency recovery remains unblocked.
+          const oneMinuteAgo = Date.now() - 60 * 1000;
+          const recentCount = state.group_messages.filter(
+            (m) =>
+              m.group_id === groupId &&
+              m.sender_user_id === userId &&
+              new Date(m.created_at).getTime() >= oneMinuteAgo,
+          ).length;
+
+          if (recentCount >= 20) {
+            return {
+              data: null,
+              error: {
+                message:
+                  'RATE_LIMIT_EXCEEDED: You have exceeded the message rate limit (max 20 messages per minute). Please wait before sending more.',
+                code: 'P0429',
+              },
+              status: 429,
+            };
+          }
+
+          staged.push({
+            id: makeUuid(),
+            group_id: groupId,
+            sender_user_id: userId,
+            sender_member_id: activeMember.id,
+            sender_name_snapshot: senderNameSnapshot,
+            body: trimmedBody,
+            client_nonce: clientNonce,
+            created_at: new Date().toISOString(),
+          });
+        }
+
+        for (const row of staged) {
+          state.group_messages.push(row);
+        }
+        saveState(state);
+        return this.formatResult(
+          staged.map((r) => ({ ...r }) as unknown as Row),
+        );
+      }
+
       const now = new Date().toISOString();
       const inserted = this.insertPayload.map((item) => ({
         created_at: now,
@@ -446,11 +792,14 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
       if (
         this.table === 'group_members' ||
         this.table === 'group_invites' ||
+        this.table === 'group_messages' ||
         this.table === 'rides' ||
         this.table === 'ride_shares' ||
         this.table === 'ledger_entries' ||
         this.table === 'settlements' ||
         this.table === 'settlement_allocations' ||
+        this.table === 'refunds' ||
+        this.table === 'refund_allocations' ||
         this.table === 'notifications'
       ) {
         return activeGroupIds.has(String(row.group_id));
@@ -460,13 +809,14 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
 
     result = result.filter((row) => this.filters.every((fn) => fn(row)));
 
-    if (this.orderSpec) {
-      const { column, ascending } = this.orderSpec;
+    if (this.orderSpecs.length > 0) {
       result = [...result].sort((a, b) => {
-        const av = String(a[column] ?? '');
-        const bv = String(b[column] ?? '');
-        if (av < bv) return ascending ? -1 : 1;
-        if (av > bv) return ascending ? 1 : -1;
+        for (const { column, ascending } of this.orderSpecs) {
+          const cmp = compareMockValues(column, a[column], b[column]);
+          if (cmp !== 0) {
+            return ascending ? cmp : -cmp;
+          }
+        }
         return 0;
       });
     }
@@ -1286,6 +1636,301 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           break;
         }
 
+        case 'rpc_report_refund': {
+          const originalSettlementId = String(args.p_original_settlement_id ?? '');
+          const amountPaise = Number(args.p_amount_paise);
+          const cleanNote = args.p_note ? String(args.p_note).trim() || null : null;
+          const idempotencyKey = String(args.p_idempotency_key ?? 'ref-key');
+          const allocations =
+            (args.p_allocations as Array<{
+              ride_id: string;
+              debtor_member_id: string;
+              creditor_member_id: string;
+              amount_paise: number;
+            }>) ?? [];
+
+          const settlement = state.settlements.find((s) => s.id === originalSettlementId);
+          if (!settlement) {
+            return { data: null, error: { message: 'ORIGINAL_SETTLEMENT_NOT_FOUND' } };
+          }
+          const actor = state.group_members.find(
+            (m) =>
+              m.group_id === settlement.group_id &&
+              m.user_id === userId &&
+              m.left_at === null,
+          );
+          if (!actor) return { data: null, error: { message: 'NOT_GROUP_MEMBER' } };
+          if (settlement.status !== 'CONFIRMED') {
+            return { data: null, error: { message: 'ORIGINAL_SETTLEMENT_NOT_CONFIRMED' } };
+          }
+          if (actor.id !== settlement.recipient_member_id) {
+            return { data: null, error: { message: 'REFUNDER_MUST_BE_ORIGINAL_RECIPIENT' } };
+          }
+          const receiver = state.group_members.find(
+            (m) => m.id === settlement.payer_member_id && m.group_id === settlement.group_id,
+          );
+          if (!receiver) {
+            return { data: null, error: { message: 'RECEIVING_MEMBER_NOT_FOUND' } };
+          }
+          if (receiver.left_at !== null) {
+            return { data: null, error: { message: 'RECEIVING_MEMBER_NOT_ACTIVE' } };
+          }
+
+          for (const alloc of allocations) {
+            if (
+              alloc.debtor_member_id !== settlement.payer_member_id ||
+              alloc.creditor_member_id !== settlement.recipient_member_id
+            ) {
+              return { data: null, error: { message: 'REFUND_ALLOCATION_PARTY_MISMATCH' } };
+            }
+            const ride = state.rides.find(
+              (r) => r.id === alloc.ride_id && r.group_id === settlement.group_id,
+            );
+            if (!ride) return { data: null, error: { message: 'RIDE_NOT_FOUND' } };
+            if (ride.status !== 'CANCELLED') {
+              return { data: null, error: { message: 'RIDE_NOT_CANCELLED' } };
+            }
+            const sourceAlloc = state.settlement_allocations.find(
+              (sa) =>
+                sa.settlement_id === originalSettlementId &&
+                sa.ride_id === alloc.ride_id &&
+                sa.debtor_member_id === alloc.debtor_member_id &&
+                sa.creditor_member_id === alloc.creditor_member_id &&
+                sa.allocation_state === 'CONFIRMED',
+            );
+            if (!sourceAlloc) {
+              return { data: null, error: { message: 'SOURCE_ALLOCATION_NOT_FOUND' } };
+            }
+            const usedPaise = state.refund_allocations
+              .filter(
+                (ra) =>
+                  ra.settlement_id === originalSettlementId &&
+                  ra.ride_id === alloc.ride_id &&
+                  ra.debtor_member_id === alloc.debtor_member_id &&
+                  ra.creditor_member_id === alloc.creditor_member_id &&
+                  (ra.allocation_state === 'RESERVED' || ra.allocation_state === 'CONFIRMED'),
+              )
+              .reduce((sum, ra) => sum + Number(ra.amount_paise), 0);
+            if (sourceAlloc.amount_paise - usedPaise < alloc.amount_paise) {
+              return { data: null, error: { message: 'INSUFFICIENT_REFUND_CAPACITY' } };
+            }
+          }
+
+          const refundId = makeId('ref');
+          state.refunds.push({
+            id: refundId,
+            group_id: settlement.group_id,
+            original_settlement_id: originalSettlementId,
+            refunding_member_id: settlement.recipient_member_id,
+            refunding_name_snapshot: settlement.recipient_name_snapshot,
+            receiving_member_id: settlement.payer_member_id,
+            receiving_name_snapshot: settlement.payer_name_snapshot,
+            reported_by_member_id: actor.id,
+            amount_paise: amountPaise,
+            status: 'PENDING',
+            note: cleanNote,
+            request_idempotency_key: `req:${idempotencyKey}`,
+            confirmation_idempotency_key: `pending:${refundId}`,
+            created_at: now,
+            resolved_at: null,
+          });
+
+          for (const alloc of allocations) {
+            state.refund_allocations.push({
+              id: makeId('ra'),
+              refund_id: refundId,
+              settlement_id: originalSettlementId,
+              group_id: settlement.group_id,
+              ride_id: alloc.ride_id,
+              debtor_member_id: alloc.debtor_member_id,
+              creditor_member_id: alloc.creditor_member_id,
+              amount_paise: alloc.amount_paise,
+              allocation_state: 'RESERVED',
+              created_at: now,
+              updated_at: now,
+            });
+          }
+
+          state.notifications.push({
+            id: makeId('notif'),
+            group_id: settlement.group_id,
+            recipient_user_id: receiver.user_id,
+            notification_type: 'REFUND_CONFIRMATION_REQUESTED',
+            settlement_id: null,
+            refund_id: refundId,
+            initiator_member_id: settlement.recipient_member_id,
+            initiator_name_snapshot: settlement.recipient_name_snapshot,
+            counterparty_member_id: settlement.payer_member_id,
+            counterparty_name_snapshot: settlement.payer_name_snapshot,
+            notification_recipient_member_id: settlement.payer_member_id,
+            amount_paise: amountPaise,
+            payment_method: null,
+            note: cleanNote,
+            status: 'PENDING_CONFIRMATION',
+            is_read: false,
+            read_at: null,
+            created_at: now,
+            resolved_at: null,
+          });
+
+          response = {
+            refund_id: refundId,
+            original_settlement_id: originalSettlementId,
+            group_id: settlement.group_id,
+            status: 'PENDING',
+            amount_paise: amountPaise,
+          };
+          break;
+        }
+
+        case 'rpc_confirm_refund': {
+          const refundId = String(args.p_refund_id ?? '');
+          const refund = state.refunds.find((r) => r.id === refundId);
+          if (!refund) {
+            return { data: null, error: { message: 'REFUND_NOT_FOUND' } };
+          }
+          const actor = state.group_members.find(
+            (m) =>
+              m.group_id === refund.group_id &&
+              m.user_id === userId &&
+              m.left_at === null,
+          );
+          if (!actor) return { data: null, error: { message: 'NOT_GROUP_MEMBER' } };
+          if (refund.status !== 'PENDING') {
+            return { data: null, error: { message: 'REFUND_NOT_PENDING' } };
+          }
+          if (actor.id !== refund.receiving_member_id) {
+            return { data: null, error: { message: 'CONFIRMER_MUST_BE_REFUND_RECEIVER' } };
+          }
+
+          refund.status = 'CONFIRMED';
+          refund.resolved_at = now;
+          for (const ra of state.refund_allocations) {
+            if (ra.refund_id === refund.id && ra.allocation_state === 'RESERVED') {
+              ra.allocation_state = 'CONFIRMED';
+              ra.updated_at = now;
+            }
+          }
+
+          state.ledger_entries.push({
+            id: makeId('le'),
+            event_id: `settlement_refunded:${refund.id}`,
+            group_id: refund.group_id,
+            type: 'SETTLEMENT_REFUNDED',
+            from_member_id: refund.refunding_member_id,
+            from_member_name_snapshot: refund.refunding_name_snapshot,
+            to_member_id: refund.receiving_member_id,
+            to_member_name_snapshot: refund.receiving_name_snapshot,
+            amount_paise: refund.amount_paise,
+            ride_id: null,
+            settlement_id: null,
+            refund_id: refund.id,
+            idempotency_key: `settlement_refunded:${refund.id}`,
+            created_at: now,
+          });
+
+          const refunderMember = state.group_members.find(
+            (m) => m.id === refund.refunding_member_id,
+          );
+          if (refunderMember) {
+            state.notifications.push({
+              id: makeId('notif'),
+              group_id: refund.group_id,
+              recipient_user_id: refunderMember.user_id,
+              notification_type: 'REFUND_CONFIRMED',
+              settlement_id: null,
+              refund_id: refund.id,
+              initiator_member_id: refund.refunding_member_id,
+              initiator_name_snapshot: refund.refunding_name_snapshot,
+              counterparty_member_id: refund.receiving_member_id,
+              counterparty_name_snapshot: refund.receiving_name_snapshot,
+              notification_recipient_member_id: refund.refunding_member_id,
+              amount_paise: refund.amount_paise,
+              payment_method: null,
+              note: refund.note,
+              status: 'CONFIRMED',
+              is_read: false,
+              read_at: null,
+              created_at: now,
+              resolved_at: now,
+            });
+          }
+
+          response = {
+            refund_id: refund.id,
+            group_id: refund.group_id,
+            status: 'CONFIRMED',
+            amount_paise: refund.amount_paise,
+          };
+          break;
+        }
+
+        case 'rpc_reject_refund': {
+          const refundId = String(args.p_refund_id ?? '');
+          const cleanNote = args.p_note ? String(args.p_note).trim() || null : null;
+          const refund = state.refunds.find((r) => r.id === refundId);
+          if (!refund) {
+            return { data: null, error: { message: 'REFUND_NOT_FOUND' } };
+          }
+          const actor = state.group_members.find(
+            (m) =>
+              m.group_id === refund.group_id &&
+              m.user_id === userId &&
+              m.left_at === null,
+          );
+          if (!actor) return { data: null, error: { message: 'NOT_GROUP_MEMBER' } };
+          if (refund.status !== 'PENDING') {
+            return { data: null, error: { message: 'REFUND_NOT_PENDING' } };
+          }
+          if (actor.id !== refund.receiving_member_id) {
+            return { data: null, error: { message: 'REJECTER_MUST_BE_REFUND_RECEIVER' } };
+          }
+
+          refund.status = 'REJECTED';
+          refund.resolved_at = now;
+          for (const ra of state.refund_allocations) {
+            if (ra.refund_id === refund.id && ra.allocation_state === 'RESERVED') {
+              ra.allocation_state = 'RELEASED';
+              ra.updated_at = now;
+            }
+          }
+
+          const refunderMember = state.group_members.find(
+            (m) => m.id === refund.refunding_member_id,
+          );
+          if (refunderMember) {
+            state.notifications.push({
+              id: makeId('notif'),
+              group_id: refund.group_id,
+              recipient_user_id: refunderMember.user_id,
+              notification_type: 'REFUND_REJECTED',
+              settlement_id: null,
+              refund_id: refund.id,
+              initiator_member_id: refund.refunding_member_id,
+              initiator_name_snapshot: refund.refunding_name_snapshot,
+              counterparty_member_id: refund.receiving_member_id,
+              counterparty_name_snapshot: refund.receiving_name_snapshot,
+              notification_recipient_member_id: refund.refunding_member_id,
+              amount_paise: refund.amount_paise,
+              payment_method: null,
+              note: cleanNote ?? refund.note,
+              status: 'REJECTED',
+              is_read: false,
+              read_at: null,
+              created_at: now,
+              resolved_at: now,
+            });
+          }
+
+          response = {
+            refund_id: refund.id,
+            group_id: refund.group_id,
+            status: 'REJECTED',
+            amount_paise: refund.amount_paise,
+          };
+          break;
+        }
+
         default:
           return { data: null, error: { message: `Unsupported RPC: ${fnName}` } };
       }
@@ -1371,10 +2016,58 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
     },
   };
 
+  const channels = new Set<unknown>();
+
+  const channel = () => {
+    let closed = false;
+    const mockChannel = {
+      on() {
+        return mockChannel;
+      },
+      subscribe(callback?: (status: string, err?: Error) => void) {
+        channels.add(mockChannel);
+        if (callback) {
+          queueMicrotask(() => {
+            if (!closed) {
+              callback(
+                'CHANNEL_ERROR',
+                new Error(
+                  'Realtime subscriptions require a configured Supabase backend.',
+                ),
+              );
+            }
+          });
+        }
+        return mockChannel;
+      },
+      async unsubscribe() {
+        closed = true;
+        channels.delete(mockChannel);
+        return 'ok';
+      },
+    };
+    return mockChannel;
+  };
+
+  const removeChannel = async (ch: unknown) => {
+    if (
+      ch &&
+      typeof ch === 'object' &&
+      'unsubscribe' in ch &&
+      typeof (ch as { unsubscribe?: unknown }).unsubscribe === 'function'
+    ) {
+      await (ch as { unsubscribe: () => Promise<unknown> }).unsubscribe();
+    }
+    channels.delete(ch);
+    return 'ok';
+  };
+
   return {
     auth,
     from,
     rpc,
     storage,
+    channel,
+    removeChannel,
   } as unknown as SupabaseClient<Database>;
 }

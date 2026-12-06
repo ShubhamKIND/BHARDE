@@ -286,35 +286,35 @@ export async function fetchCoMemberPaymentDetails(
     return {};
   }
 
-  try {
-    const { data, error } = await supabase
-      .from('user_payment_details')
-      .select('*')
-      .in('user_id', uniqueIds);
+  const { data, error } = await supabase
+    .from('user_payment_details')
+    .select('*')
+    .in('user_id', uniqueIds);
 
-    if (error || !data) {
-      return {};
-    }
+  if (error) {
+    throw new Error('Could not load recipient payment details. Please try again.');
+  }
 
-    const entries = await Promise.all(
-      data.map(async (row) => {
-        const qrSignedUrl = row.upi_qr_path
-          ? await getPaymentQrSignedUrl(row.upi_qr_path)
-          : null;
-        return [
-          row.user_id,
-          {
-            userId: row.user_id,
-            upiId: row.upi_id,
-            upiQrPath: row.upi_qr_path,
-            qrSignedUrl,
-          } satisfies ReceiverPaymentDetails,
-        ] as const;
-      }),
-    );
-
-    return Object.fromEntries(entries);
-  } catch {
+  if (!data || data.length === 0) {
     return {};
   }
+
+  const entries = await Promise.all(
+    data.map(async (row) => {
+      const qrSignedUrl = row.upi_qr_path
+        ? await getPaymentQrSignedUrl(row.upi_qr_path)
+        : null;
+      return [
+        row.user_id,
+        {
+          userId: row.user_id,
+          upiId: row.upi_id,
+          upiQrPath: row.upi_qr_path,
+          qrSignedUrl,
+        } satisfies ReceiverPaymentDetails,
+      ] as const;
+    }),
+  );
+
+  return Object.fromEntries(entries);
 }

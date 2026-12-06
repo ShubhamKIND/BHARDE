@@ -202,3 +202,13 @@ export function buildUpiIntentUri({
     `&tn=${encodeURIComponent(safeNote)}`
   );
 }
+
+/**
+ * Launches an external UPI application via the standard `upi://pay` deep link.
+ */
+export function launchUpiIntentUri(uri: string): void {
+  if (!uri.startsWith('upi://pay?')) {
+    throw new Error('Invalid UPI intent URI.');
+  }
+  window.location.assign(uri);
+}

@@ -9,6 +9,7 @@ import type { GroupMember, GroupSummary } from '../data/mockData';
 import type {
   FinancialState,
   MemberBalance,
+  RefundRecord,
   RideHistoryItem,
   SettlementRecord,
   SmartSettlementSuggestion,
@@ -29,6 +30,21 @@ export interface OutstandingDebtSummary {
   readonly pendingReservedPaise: number;
 }
 
+export interface RefundObligationSummary {
+  readonly originalSettlementId: string;
+  readonly rideId: string;
+  readonly rideDescription: string;
+  readonly refundingMemberId: string;
+  readonly refundingDisplayName: string;
+  readonly receivingMemberId: string;
+  readonly receivingDisplayName: string;
+  readonly confirmedPaidPaise: number;
+  readonly confirmedRefundedPaise: number;
+  readonly pendingReservedPaise: number;
+  readonly refundDuePaise: number;
+  readonly availableRefundablePaise: number;
+}
+
 export interface GroupProjection {
   readonly groupId: string;
   readonly memberBalances: ReadonlyArray<MemberBalance>;
@@ -41,6 +57,8 @@ export interface GroupProjection {
   readonly rideHistory: ReadonlyArray<RideHistoryItem>;
   readonly settlements: ReadonlyArray<SettlementRecord>;
   readonly outstandingDebts: ReadonlyArray<OutstandingDebtSummary>;
+  readonly refunds?: ReadonlyArray<RefundRecord>;
+  readonly refundObligations?: ReadonlyArray<RefundObligationSummary>;
 }
 
 export interface HomeProjection {
@@ -125,6 +143,68 @@ export function deriveGroupProjection(
     (d) => d.availablePaise > 0 || d.pendingReservedPaise > 0,
   );
 
+  // Derive refundable obligations on cancelled rides from confirmed settlement allocations
+  // minus confirmed refunds and pending refund reservations.
+  const cancelledRidesById = new Map(
+    financialState.rides
+      .filter((r) => r.groupId === groupId && r.status === 'CANCELLED')
+      .map((r) => [r.id, r]),
+  );
+  const confirmedRefundedByAllocKey: Record<string, number> = {};
+  const pendingRefundReservedByAllocKey: Record<string, number> = {};
+  for (const r of financialState.refunds) {
+    if (r.groupId !== groupId) continue;
+    if (r.status === 'CONFIRMED') {
+      for (const a of r.allocations) {
+        const key = `${a.settlementId}:${a.rideId}:${a.debtorMemberId}:${a.creditorMemberId}`;
+        confirmedRefundedByAllocKey[key] =
+          (confirmedRefundedByAllocKey[key] ?? 0) + a.amountPaise;
+      }
+    } else if (r.status === 'PENDING') {
+      for (const a of r.reservedAllocations) {
+        const key = `${a.settlementId}:${a.rideId}:${a.debtorMemberId}:${a.creditorMemberId}`;
+        pendingRefundReservedByAllocKey[key] =
+          (pendingRefundReservedByAllocKey[key] ?? 0) + a.amountPaise;
+      }
+    }
+  }
+
+  const refundObligations: RefundObligationSummary[] = [];
+  for (const s of financialState.settlements) {
+    if (s.groupId !== groupId || s.status !== 'CONFIRMED') continue;
+    for (const alloc of s.allocations) {
+      const ride = cancelledRidesById.get(alloc.rideId);
+      if (!ride) continue;
+      const key = `${s.id}:${alloc.rideId}:${alloc.debtorMemberId}:${alloc.creditorMemberId}`;
+      const confirmedRefundedPaise = confirmedRefundedByAllocKey[key] ?? 0;
+      const pendingReservedPaise = pendingRefundReservedByAllocKey[key] ?? 0;
+      const refundDuePaise = Math.max(0, alloc.amountPaise - confirmedRefundedPaise);
+      if (refundDuePaise <= 0) continue;
+      const availableRefundablePaise = Math.max(
+        0,
+        refundDuePaise - pendingReservedPaise,
+      );
+      refundObligations.push(
+        Object.freeze<RefundObligationSummary>({
+          originalSettlementId: s.id,
+          rideId: alloc.rideId,
+          rideDescription: ride.description,
+          refundingMemberId: s.recipientMemberId,
+          refundingDisplayName:
+            memberNameMap.get(s.recipientMemberId) ?? s.recipientNameSnapshot,
+          receivingMemberId: s.payerMemberId,
+          receivingDisplayName:
+            memberNameMap.get(s.payerMemberId) ?? s.payerNameSnapshot,
+          confirmedPaidPaise: alloc.amountPaise,
+          confirmedRefundedPaise,
+          pendingReservedPaise,
+          refundDuePaise,
+          availableRefundablePaise,
+        }),
+      );
+    }
+  }
+
   return Object.freeze<GroupProjection>({
     groupId,
     memberBalances,
@@ -137,6 +217,8 @@ export function deriveGroupProjection(
     rideHistory,
     settlements: financialState.settlements,
     outstandingDebts,
+    refunds: financialState.refunds,
+    refundObligations,
   });
 }
 

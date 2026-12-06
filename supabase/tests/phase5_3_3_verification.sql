@@ -103,9 +103,18 @@ BEGIN
     '533-r4'
   );
   PERFORM set_config('bharde.r4_id', (v_ride->>'ride_id'), true);
+
+  -- R5 (Alice paid ₹40; Bob owes ₹40) is dedicated to S_CONF/RF_CONF/RF_PEND so R5 can be
+  -- legitimately cancelled before refund reporting without voiding pending S_MULTI on R1+R2.
+  v_ride := public.rpc_create_ride(
+    v_grp, v_alice, 'R5 Alice->Bob Confirmed+Cancelled', now(), 4000, 'custom',
+    jsonb_build_array(jsonb_build_object('member_id', v_bob, 'amount_paise', 4000)),
+    '533-r5'
+  );
+  PERFORM set_config('bharde.r5_id', (v_ride->>'ride_id'), true);
 END $$;
 
--- Bob reports S_CONF (₹40 on R1) and S_MULTI (₹90 across R1 ₹50 + R2 ₹40)
+-- Bob reports S_CONF (₹40 on R5) and S_MULTI (₹90 across active R1 ₹50 + R2 ₹40)
 SELECT set_config('request.jwt.claims', '{"sub":"22222222-bbbb-2222-2222-222222222222","role":"authenticated"}', true);
 DO $$
 DECLARE
@@ -114,12 +123,13 @@ DECLARE
   v_bob uuid := current_setting('bharde.bob_id')::uuid;
   v_r1 uuid := current_setting('bharde.r1_id')::uuid;
   v_r2 uuid := current_setting('bharde.r2_id')::uuid;
+  v_r5 uuid := current_setting('bharde.r5_id')::uuid;
   v_res jsonb;
 BEGIN
   v_res := public.rpc_report_payment(
     v_grp, v_alice, 4000, 'CASH',
     jsonb_build_array(jsonb_build_object(
-      'ride_id', v_r1, 'debtor_member_id', v_bob, 'creditor_member_id', v_alice, 'amount_paise', 4000
+      'ride_id', v_r5, 'debtor_member_id', v_bob, 'creditor_member_id', v_alice, 'amount_paise', 4000
     )),
     'Confirmed payment', '533-s-conf'
   );
@@ -136,22 +146,24 @@ BEGIN
   PERFORM set_config('bharde.s_multi_id', (v_res->>'settlement_id'), true);
 END $$;
 
--- Alice confirms S_CONF, reports RF_CONF (₹10) and RF_PEND (₹10)
+-- Alice confirms S_CONF, cancels R5 (Phase 5.7 RPC-002 requires ride cancellation before refunds;
+-- S_CONF remains CONFIRMED), then reports RF_CONF (₹10) and RF_PEND (₹10)
 SELECT set_config('request.jwt.claims', '{"sub":"11111111-aaaa-1111-1111-111111111111","role":"authenticated"}', true);
 DO $$
 DECLARE
   v_s_conf uuid := current_setting('bharde.s_conf_id')::uuid;
-  v_r1 uuid := current_setting('bharde.r1_id')::uuid;
+  v_r5 uuid := current_setting('bharde.r5_id')::uuid;
   v_alice uuid := current_setting('bharde.alice_id')::uuid;
   v_bob uuid := current_setting('bharde.bob_id')::uuid;
   v_res jsonb;
 BEGIN
   PERFORM public.rpc_confirm_payment(v_s_conf, '533-s-conf-ack');
+  PERFORM public.rpc_cancel_ride(v_r5, '533-r5-cancel');
 
   v_res := public.rpc_report_refund(
     v_s_conf, 1000,
     jsonb_build_array(jsonb_build_object(
-      'ride_id', v_r1, 'debtor_member_id', v_bob, 'creditor_member_id', v_alice, 'amount_paise', 1000
+      'ride_id', v_r5, 'debtor_member_id', v_bob, 'creditor_member_id', v_alice, 'amount_paise', 1000
     )),
     'Confirmed refund', '533-rf-conf'
   );
@@ -160,7 +172,7 @@ BEGIN
   v_res := public.rpc_report_refund(
     v_s_conf, 1000,
     jsonb_build_array(jsonb_build_object(
-      'ride_id', v_r1, 'debtor_member_id', v_bob, 'creditor_member_id', v_alice, 'amount_paise', 1000
+      'ride_id', v_r5, 'debtor_member_id', v_bob, 'creditor_member_id', v_alice, 'amount_paise', 1000
     )),
     'Pending refund', '533-rf-pend'
   );
@@ -413,22 +425,92 @@ END $$;
 -- 5. Tests 2, 3, 11: Departed recipient reads & marks own notification read,
 --    group data remains inaccessible, and departed member cannot confirm
 -- ----------------------------------------------------------------------------
--- Alice also creates a pending refund RF_ALICE_BOB so we can test departed rpc_confirm_refund
+-- Under Phase 5.7 RPC-004, rpc_report_refund rejects targeting departed Bob (RECEIVING_MEMBER_NOT_ACTIVE).
+-- Create an active-member pending refund RF_ALICE_CAROL (on cancelled R6 after confirmed S_CAROL_R6)
+-- so Test 11b verifies departed Bob cannot call rpc_confirm_refund on an active pending refund.
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"11111111-aaaa-1111-1111-111111111111","role":"authenticated"}', true);
 DO $$
+DECLARE
+  v_grp uuid := current_setting('bharde.grp_id')::uuid;
+  v_alice uuid := current_setting('bharde.alice_id')::uuid;
+  v_carol uuid := current_setting('bharde.carol_id')::uuid;
+  v_bob uuid := current_setting('bharde.bob_id')::uuid;
+  v_r5 uuid := current_setting('bharde.r5_id')::uuid;
+  v_res jsonb;
+  v_inactive_blocked boolean := false;
+BEGIN
+  -- Verify Phase 5.7 RPC-004: post-departure refund to departed Bob is blocked
+  BEGIN
+    PERFORM public.rpc_report_refund(
+      current_setting('bharde.s_conf_id')::uuid,
+      1000,
+      jsonb_build_array(jsonb_build_object(
+        'ride_id', v_r5,
+        'debtor_member_id', v_bob,
+        'creditor_member_id', v_alice,
+        'amount_paise', 1000
+      )),
+      'Post-departure refund to Bob blocked', '533-rf-departed-blocked'
+    );
+  EXCEPTION WHEN SQLSTATE 'P0409' THEN
+    IF SQLERRM LIKE '%RECEIVING_MEMBER_NOT_ACTIVE%' THEN
+      v_inactive_blocked := true;
+    ELSE
+      RAISE;
+    END IF;
+  END;
+  IF NOT v_inactive_blocked THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: rpc_report_refund to departed Bob did not raise RECEIVING_MEMBER_NOT_ACTIVE';
+  END IF;
+
+  v_res := public.rpc_create_ride(
+    v_grp, v_alice, 'R6 Alice->Carol Refund Check', now(), 4000, 'custom',
+    jsonb_build_array(jsonb_build_object('member_id', v_carol, 'amount_paise', 4000)),
+    '533-r6'
+  );
+  PERFORM set_config('bharde.r6_id', (v_res->>'ride_id'), true);
+END $$;
+
+SELECT set_config('request.jwt.claims', '{"sub":"33333333-cccc-3333-3333-333333333333","role":"authenticated"}', true);
+DO $$
 DECLARE v_res jsonb;
 BEGIN
+  v_res := public.rpc_report_payment(
+    current_setting('bharde.grp_id')::uuid,
+    current_setting('bharde.alice_id')::uuid,
+    4000, 'CASH',
+    jsonb_build_array(jsonb_build_object(
+      'ride_id', current_setting('bharde.r6_id')::uuid,
+      'debtor_member_id', current_setting('bharde.carol_id')::uuid,
+      'creditor_member_id', current_setting('bharde.alice_id')::uuid,
+      'amount_paise', 4000
+    )),
+    'Carol R6 confirmed payment', '533-s-carol-r6'
+  );
+  PERFORM set_config('bharde.s_carol_r6_id', (v_res->>'settlement_id'), true);
+END $$;
+
+SELECT set_config('request.jwt.claims', '{"sub":"11111111-aaaa-1111-1111-111111111111","role":"authenticated"}', true);
+DO $$
+DECLARE
+  v_r6 uuid := current_setting('bharde.r6_id')::uuid;
+  v_s_carol_r6 uuid := current_setting('bharde.s_carol_r6_id')::uuid;
+  v_res jsonb;
+BEGIN
+  PERFORM public.rpc_confirm_payment(v_s_carol_r6, '533-s-carol-r6-ack');
+  PERFORM public.rpc_cancel_ride(v_r6, '533-r6-cancel');
+
   v_res := public.rpc_report_refund(
-    current_setting('bharde.s_conf_id')::uuid,
+    v_s_carol_r6,
     1000,
     jsonb_build_array(jsonb_build_object(
-      'ride_id', current_setting('bharde.r1_id')::uuid,
-      'debtor_member_id', current_setting('bharde.bob_id')::uuid,
+      'ride_id', v_r6,
+      'debtor_member_id', current_setting('bharde.carol_id')::uuid,
       'creditor_member_id', current_setting('bharde.alice_id')::uuid,
       'amount_paise', 1000
     )),
-    'Post-departure refund test', '533-rf-after-leave'
+    'Post-departure active pending refund test', '533-rf-after-leave'
   );
   PERFORM set_config('bharde.rf_after_leave_id', (v_res->>'refund_id'), true);
 END $$;

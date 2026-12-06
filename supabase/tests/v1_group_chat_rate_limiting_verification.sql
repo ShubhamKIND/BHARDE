@@ -1,0 +1,167 @@
+-- ============================================================================
+-- BHARDE. V1 — SQL Verification Script for Group Chat Rate Limiting & Concurrency Safety
+-- ============================================================================
+-- Wrapped in BEGIN ... ROLLBACK so no test records persist.
+-- Verifies:
+--   1. Catalog check: covering index idx_group_messages_group_sender_created exists.
+--   2. Privilege check: private.derive_group_message_sender() has REVOKE ALL from
+--      PUBLIC, anon, authenticated.
+--   3. Rate limit enforcement: active user sending > 20 messages in 1 minute in
+--      the same group triggers exception 'P0429' (RATE_LIMIT_EXCEEDED).
+--   4. Idempotency bypass: resending an already committed client_nonce at or beyond
+--      the rate limit triggers unique constraint violation '23505' (allowing client
+--      recovery) rather than false positive 'P0429'.
+--   5. Sender isolation: user B's rate limit quota is completely independent of user A.
+--   6. Group isolation: user A's messages in Group 2 are completely independent of Group 1.
+-- ============================================================================
+
+BEGIN;
+
+-- ----------------------------------------------------------------------------
+-- 1. Catalog & Privilege Verification
+-- ----------------------------------------------------------------------------
+DO $$
+DECLARE
+  v_idx_exists boolean;
+  v_prosecdef boolean;
+BEGIN
+  -- Verify covering index exists
+  SELECT EXISTS (
+    SELECT 1
+    FROM pg_indexes
+    WHERE schemaname = 'public'
+      AND tablename = 'group_messages'
+      AND indexname = 'idx_group_messages_group_sender_created'
+  ) INTO v_idx_exists;
+
+  IF NOT v_idx_exists THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: idx_group_messages_group_sender_created does not exist';
+  END IF;
+
+  -- Verify derive_group_message_sender is SECURITY INVOKER (prosecdef = false)
+  SELECT p.prosecdef
+  INTO v_prosecdef
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'private'
+    AND p.proname = 'derive_group_message_sender';
+
+  IF v_prosecdef IS NULL OR v_prosecdef THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: derive_group_message_sender must be SECURITY INVOKER';
+  END IF;
+
+  -- Verify execute privilege revoked
+  IF has_function_privilege('public', 'private.derive_group_message_sender()', 'EXECUTE')
+     OR has_function_privilege('anon', 'private.derive_group_message_sender()', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'private.derive_group_message_sender()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: unprivileged roles must NOT have EXECUTE on private.derive_group_message_sender()';
+  END IF;
+
+  RAISE NOTICE 'CHECK 1 & 2 PASSED: Catalog and privilege checks verified.';
+END;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 2. Behavioral Verification: 20 msg/min limit, idempotency bypass, & isolation
+-- ----------------------------------------------------------------------------
+DO $$
+DECLARE
+  v_user_a uuid := gen_random_uuid();
+  v_user_b uuid := gen_random_uuid();
+  v_group_1 uuid := gen_random_uuid();
+  v_group_2 uuid := gen_random_uuid();
+  v_member_a1 uuid := gen_random_uuid();
+  v_member_b1 uuid := gen_random_uuid();
+  v_member_a2 uuid := gen_random_uuid();
+  v_nonce_first uuid := gen_random_uuid();
+  v_nonce_retry uuid;
+  v_msg_id uuid;
+  i integer;
+  v_rate_limit_tripped boolean := false;
+  v_idempotent_retry_tripped_23505 boolean := false;
+BEGIN
+  -- Seed test profiles
+  INSERT INTO public.profiles (id, display_name)
+  VALUES
+    (v_user_a, 'Sender User A'),
+    (v_user_b, 'Sender User B');
+
+  -- Seed test groups
+  INSERT INTO public.groups (id, name, created_by)
+  VALUES
+    (v_group_1, 'Test Group 1', v_user_a),
+    (v_group_2, 'Test Group 2', v_user_a);
+
+  -- Seed test memberships
+  INSERT INTO public.group_members (id, group_id, user_id, display_name)
+  VALUES
+    (v_member_a1, v_group_1, v_user_a, 'Sender User A'),
+    (v_member_b1, v_group_1, v_user_b, 'Sender User B'),
+    (v_member_a2, v_group_2, v_user_a, 'Sender User A');
+
+  -- Switch context to User A
+  PERFORM set_config('request.jwt.claim.sub', v_user_a::text, true);
+  PERFORM set_config('role', 'authenticated', true);
+
+  -- Insert 20 messages rapidly into Group 1 (under the rate limit)
+  FOR i IN 1..20 LOOP
+    INSERT INTO public.group_messages (group_id, body, client_nonce)
+    VALUES (
+      v_group_1,
+      'Message number ' || i,
+      CASE WHEN i = 1 THEN v_nonce_first ELSE gen_random_uuid() END
+    );
+  END LOOP;
+
+  RAISE NOTICE 'CHECK 3A PASSED: Successfully inserted 20 messages under rate limit.';
+
+  -- Attempt 21st message in Group 1: MUST fail with P0429
+  BEGIN
+    INSERT INTO public.group_messages (group_id, body, client_nonce)
+    VALUES (v_group_1, 'Message number 21 (overflow)', gen_random_uuid());
+  EXCEPTION
+    WHEN SQLSTATE 'P0429' THEN
+      v_rate_limit_tripped := true;
+  END;
+
+  IF NOT v_rate_limit_tripped THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: 21st message within 1 minute did not trigger P0429 rate limit exception.';
+  END IF;
+
+  RAISE NOTICE 'CHECK 3B PASSED: 21st message correctly triggered P0429 rate limit.';
+
+  -- Verify Idempotency Bypass: Retrying message 1 with its original nonce
+  -- MUST bypass P0429 and trigger unique violation 23505 so chatService can recover it.
+  BEGIN
+    INSERT INTO public.group_messages (group_id, body, client_nonce)
+    VALUES (v_group_1, 'Message number 1 retry', v_nonce_first);
+  EXCEPTION
+    WHEN SQLSTATE '23505' THEN
+      v_idempotent_retry_tripped_23505 := true;
+    WHEN SQLSTATE 'P0429' THEN
+      RAISE EXCEPTION 'TEST_ASSERTION_FAILED: Idempotent retry triggered P0429 instead of 23505 unique violation!';
+  END;
+
+  IF NOT v_idempotent_retry_tripped_23505 THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: Idempotent retry did not trigger 23505 unique violation.';
+  END IF;
+
+  RAISE NOTICE 'CHECK 4 PASSED: Idempotent retry successfully bypassed rate limit and raised 23505.';
+
+  -- Verify Group Isolation: User A should still be able to insert into Group 2
+  INSERT INTO public.group_messages (group_id, body, client_nonce)
+  VALUES (v_group_2, 'Message in group 2', gen_random_uuid());
+
+  RAISE NOTICE 'CHECK 5 PASSED: Group isolation verified (Group 2 quota independent).';
+
+  -- Switch context to User B: User B should still be able to insert into Group 1
+  PERFORM set_config('request.jwt.claim.sub', v_user_b::text, true);
+
+  INSERT INTO public.group_messages (group_id, body, client_nonce)
+  VALUES (v_group_1, 'Message from user B in group 1', gen_random_uuid());
+
+  RAISE NOTICE 'CHECK 6 PASSED: Sender isolation verified (User B quota independent).';
+END;
+$$;
+
+ROLLBACK;

@@ -891,12 +891,24 @@ describe('App — Phase 5.6.5 Real Payment Lifecycle Integration', () => {
           }),
         };
       }
-      if (table === 'settlement_allocations') {
+      if (table === 'settlement_allocations' || table === 'refund_allocations') {
         return {
           select: vi.fn().mockReturnValue({
             eq: vi.fn().mockResolvedValue({
               data: [],
               error: null,
+            }),
+          }),
+        };
+      }
+      if (table === 'refunds') {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              order: vi.fn().mockResolvedValue({
+                data: [],
+                error: null,
+              }),
             }),
           }),
         };
@@ -1168,14 +1180,14 @@ describe('App — Phase 5.6.5 Real Payment Lifecycle Integration', () => {
           }),
         };
       }
-      if (table === 'ride_shares' || table === 'settlement_allocations') {
+      if (table === 'ride_shares' || table === 'settlement_allocations' || table === 'refund_allocations') {
         return {
           select: vi.fn().mockReturnValue({
             eq: vi.fn().mockResolvedValue({ data: [], error: null }),
           }),
         };
       }
-      if (table === 'ledger_entries') {
+      if (table === 'ledger_entries' || table === 'refunds') {
         return {
           select: vi.fn().mockReturnValue({
             eq: vi.fn().mockReturnValue({

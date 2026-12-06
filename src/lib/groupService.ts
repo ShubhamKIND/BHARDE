@@ -30,6 +30,8 @@ import type {
   LedgerEntryType,
   SettlementRecord,
   SettlementAllocation,
+  RefundRecord,
+  RefundAllocation,
   PaymentMethod,
   PaymentNotification,
 } from '../types/finance';
@@ -285,6 +287,7 @@ export interface GroupFinancials {
   readonly rides: ReadonlyArray<LedgerRide>;
   readonly entries: ReadonlyArray<LedgerEntry>;
   readonly settlements?: ReadonlyArray<SettlementRecord>;
+  readonly refunds?: ReadonlyArray<RefundRecord>;
   readonly notifications?: ReadonlyArray<PaymentNotification>;
 }
 
@@ -334,6 +337,56 @@ export interface RejectPaymentInput {
 
 export interface RejectPaymentResult {
   readonly settlementId: string;
+  readonly groupId: string;
+  readonly status: 'REJECTED';
+  readonly amountPaise: number;
+}
+
+// ---- refund types --------------------------------------------------------
+
+export interface ReportRefundAllocationInput {
+  readonly rideId: string;
+  readonly debtorMemberId: string;
+  readonly creditorMemberId: string;
+  readonly amountPaise: number;
+}
+
+export interface ReportRefundInput {
+  readonly originalSettlementId: string;
+  readonly amountPaise: number;
+  readonly allocations: ReadonlyArray<ReportRefundAllocationInput>;
+  readonly note?: string | null;
+  readonly idempotencyKey?: string;
+}
+
+export interface ReportRefundResult {
+  readonly refundId: string;
+  readonly originalSettlementId: string;
+  readonly groupId: string;
+  readonly status: 'PENDING';
+  readonly amountPaise: number;
+}
+
+export interface ConfirmRefundInput {
+  readonly refundId: string;
+  readonly idempotencyKey?: string;
+}
+
+export interface ConfirmRefundResult {
+  readonly refundId: string;
+  readonly groupId: string;
+  readonly status: 'CONFIRMED';
+  readonly amountPaise: number;
+}
+
+export interface RejectRefundInput {
+  readonly refundId: string;
+  readonly note?: string | null;
+  readonly idempotencyKey?: string;
+}
+
+export interface RejectRefundResult {
+  readonly refundId: string;
   readonly groupId: string;
   readonly status: 'REJECTED';
   readonly amountPaise: number;
@@ -395,6 +448,7 @@ export function mapDbMemberToGroupMember(
 
   return {
     id: row.id,
+    userId: row.user_id,
     groupId: row.group_id,
     name: effectiveName,
     role: row.role,
@@ -1508,6 +1562,302 @@ export async function rejectPayment(
 }
 
 /**
+ * Report a refund for a cancelled ride against a confirmed settlement via rpc_report_refund.
+ */
+export async function reportRefund(
+  client: SupabaseClient<Database>,
+  input: ReportRefundInput,
+): Promise<ReportRefundResult> {
+  const originalSettlementId = input.originalSettlementId?.trim();
+  if (!originalSettlementId) {
+    throw new Error('Original settlement ID is required.');
+  }
+
+  if (
+    !Number.isSafeInteger(input.amountPaise) ||
+    input.amountPaise <= 0 ||
+    input.amountPaise > 10000000000
+  ) {
+    throw new Error('Refund amount must be a positive integer in paise up to ₹10,00,00,000.');
+  }
+
+  const cleanNote = input.note?.trim() || null;
+  if (cleanNote && cleanNote.length > 280) {
+    throw new Error('Refund note must be 280 characters or less.');
+  }
+
+  if (!Array.isArray(input.allocations) || input.allocations.length === 0) {
+    throw new Error('At least one ride allocation is required.');
+  }
+
+  let allocSum = 0;
+  const distinctRideIds = new Set<string>();
+
+  for (const alloc of input.allocations) {
+    const rideId = alloc.rideId?.trim();
+    const debtorId = alloc.debtorMemberId?.trim();
+    const creditorId = alloc.creditorMemberId?.trim();
+
+    if (!rideId || !debtorId || !creditorId) {
+      throw new Error('Each refund allocation must specify ride ID, debtor, and creditor.');
+    }
+
+    if (
+      !Number.isSafeInteger(alloc.amountPaise) ||
+      alloc.amountPaise <= 0 ||
+      alloc.amountPaise > 10000000000
+    ) {
+      throw new Error('Allocation amount must be a positive integer in paise.');
+    }
+
+    if (distinctRideIds.has(rideId)) {
+      throw new Error('Duplicate ride allocations are not allowed.');
+    }
+    distinctRideIds.add(rideId);
+
+    allocSum += alloc.amountPaise;
+  }
+
+  if (allocSum !== input.amountPaise) {
+    throw new Error('The sum of allocations must equal the total refund amount.');
+  }
+
+  const payloadAllocations = input.allocations.map((a) => ({
+    ride_id: a.rideId.trim(),
+    debtor_member_id: a.debtorMemberId.trim(),
+    creditor_member_id: a.creditorMemberId.trim(),
+    amount_paise: a.amountPaise,
+  }));
+
+  const key = input.idempotencyKey?.trim() || generateIdempotencyKey();
+
+  const { data, error } = await client.rpc('rpc_report_refund', {
+    p_original_settlement_id: originalSettlementId,
+    p_amount_paise: input.amountPaise,
+    p_allocations: payloadAllocations as unknown as Database['public']['Functions']['rpc_report_refund']['Args']['p_allocations'],
+    p_note: cleanNote ?? undefined,
+    p_idempotency_key: key,
+  });
+
+  if (error) {
+    if (error.message.includes('ORIGINAL_SETTLEMENT_NOT_FOUND')) {
+      throw new Error('Original settlement record was not found.');
+    }
+    if (error.message.includes('NOT_GROUP_MEMBER')) {
+      throw new Error('You are not an active member of this group.');
+    }
+    if (error.message.includes('ORIGINAL_SETTLEMENT_NOT_CONFIRMED')) {
+      throw new Error('Refunds can only be reported against confirmed payments.');
+    }
+    if (error.message.includes('REFUNDER_MUST_BE_ORIGINAL_RECIPIENT')) {
+      throw new Error('Only the member who received the original payment can report a refund.');
+    }
+    if (error.message.includes('RECEIVING_MEMBER_NOT_FOUND')) {
+      throw new Error('The refund recipient member was not found in this group.');
+    }
+    if (error.message.includes('RECEIVING_MEMBER_NOT_ACTIVE')) {
+      throw new Error('Cannot report refund: the receiving member is no longer active in this group.');
+    }
+    if (error.message.includes('REFUND_ALLOCATION_PARTY_MISMATCH')) {
+      throw new Error('Refund parties do not match the original confirmed payment.');
+    }
+    if (error.message.includes('RIDE_NOT_FOUND')) {
+      throw new Error('One or more referenced rides were not found in this group.');
+    }
+    if (error.message.includes('RIDE_NOT_CANCELLED')) {
+      throw new Error('Refunds can only be reported for cancelled rides.');
+    }
+    if (error.message.includes('CANCELLED_RIDE_MISSING_REVERSAL')) {
+      throw new Error('Cannot report refund: this cancelled ride is missing its ledger reversal.');
+    }
+    if (error.message.includes('SOURCE_ALLOCATION_NOT_FOUND')) {
+      throw new Error('The original payment does not have a matching ride allocation.');
+    }
+    if (error.message.includes('SOURCE_ALLOCATION_NOT_CONFIRMED')) {
+      throw new Error('The original payment allocation is not confirmed.');
+    }
+    if (error.message.includes('INSUFFICIENT_REFUND_CAPACITY')) {
+      throw new Error('Refund amount exceeds the remaining refundable amount for this ride.');
+    }
+    if (error.message.includes('DUPLICATE_RIDE_ALLOCATION')) {
+      throw new Error('Duplicate ride allocations are not allowed.');
+    }
+    if (error.message.includes('ALLOCATION_SUM_MISMATCH')) {
+      throw new Error('The sum of allocations must equal the total refund amount.');
+    }
+    if (
+      error.message.includes('INVALID_AMOUNT_PAISE') ||
+      error.message.includes('INVALID_ALLOCATION_AMOUNT')
+    ) {
+      throw new Error('Refund amount must be a positive integer in paise up to ₹10,00,00,000.');
+    }
+    if (error.message.includes('INVALID_NOTE')) {
+      throw new Error('Refund note must be 280 characters or less.');
+    }
+    if (error.message.includes('IDEMPOTENCY_KEY_REUSED')) {
+      throw new Error('Idempotency key reused with different parameters.');
+    }
+    throw new Error(error.message || 'Failed to report refund.');
+  }
+
+  if (!data || typeof data !== 'object') {
+    throw new Error('Failed to report refund: no data returned from server.');
+  }
+
+  const payload = data as Record<string, unknown>;
+  if (
+    !payload.refund_id ||
+    !payload.original_settlement_id ||
+    !payload.group_id ||
+    payload.status !== 'PENDING'
+  ) {
+    throw new Error('Failed to report refund: invalid response from server.');
+  }
+
+  return {
+    refundId: String(payload.refund_id),
+    originalSettlementId: String(payload.original_settlement_id),
+    groupId: String(payload.group_id),
+    status: 'PENDING',
+    amountPaise: Number(payload.amount_paise),
+  };
+}
+
+/**
+ * Confirm a pending refund as the receiving member via rpc_confirm_refund.
+ */
+export async function confirmRefund(
+  client: SupabaseClient<Database>,
+  input: ConfirmRefundInput,
+): Promise<ConfirmRefundResult> {
+  const refundId = input.refundId?.trim();
+  if (!refundId) {
+    throw new Error('Refund ID is required.');
+  }
+
+  const key = input.idempotencyKey?.trim() || generateIdempotencyKey();
+
+  const { data, error } = await client.rpc('rpc_confirm_refund', {
+    p_refund_id: refundId,
+    p_idempotency_key: key,
+  });
+
+  if (error) {
+    if (error.message.includes('REFUND_NOT_FOUND')) {
+      throw new Error('Refund record not found.');
+    }
+    if (error.message.includes('NOT_GROUP_MEMBER')) {
+      throw new Error('You are not an active member of this group.');
+    }
+    if (error.message.includes('REFUND_NOT_PENDING')) {
+      throw new Error('This refund is no longer pending confirmation.');
+    }
+    if (error.message.includes('CONFIRMER_MUST_BE_REFUND_RECEIVER')) {
+      throw new Error('Only the member receiving the refund can confirm it.');
+    }
+    if (error.message.includes('ORIGINAL_SETTLEMENT_NOT_CONFIRMED')) {
+      throw new Error('Cannot confirm refund: the original settlement is not confirmed.');
+    }
+    if (error.message.includes('RIDE_NOT_CANCELLED')) {
+      throw new Error('Cannot confirm refund: one or more referenced rides are not cancelled.');
+    }
+    if (
+      error.message.includes('SOURCE_ALLOCATION_NOT_CONFIRMED') ||
+      error.message.includes('REFUND_ALLOCATION_SUM_MISMATCH')
+    ) {
+      throw new Error('Cannot confirm refund: refund allocations were invalidated.');
+    }
+    if (error.message.includes('INSUFFICIENT_REFUND_CAPACITY')) {
+      throw new Error('Cannot confirm refund: refund exceeds remaining refundable capacity.');
+    }
+    if (error.message.includes('IDEMPOTENCY_KEY_REUSED')) {
+      throw new Error('Idempotency key reused with different parameters.');
+    }
+    throw new Error(error.message || 'Failed to confirm refund.');
+  }
+
+  if (!data || typeof data !== 'object') {
+    throw new Error('Failed to confirm refund: no data returned from server.');
+  }
+
+  const payload = data as Record<string, unknown>;
+  if (!payload.refund_id || !payload.group_id || payload.status !== 'CONFIRMED') {
+    throw new Error('Failed to confirm refund: invalid response from server.');
+  }
+
+  return {
+    refundId: String(payload.refund_id),
+    groupId: String(payload.group_id),
+    status: 'CONFIRMED',
+    amountPaise: Number(payload.amount_paise),
+  };
+}
+
+/**
+ * Reject a pending refund as the receiving member via rpc_reject_refund.
+ */
+export async function rejectRefund(
+  client: SupabaseClient<Database>,
+  input: RejectRefundInput,
+): Promise<RejectRefundResult> {
+  const refundId = input.refundId?.trim();
+  if (!refundId) {
+    throw new Error('Refund ID is required.');
+  }
+
+  const cleanNote = input.note?.trim() || null;
+  if (cleanNote && cleanNote.length > 280) {
+    throw new Error('Rejection note must be 280 characters or less.');
+  }
+
+  const key = input.idempotencyKey?.trim() || generateIdempotencyKey();
+
+  const { data, error } = await client.rpc('rpc_reject_refund', {
+    p_refund_id: refundId,
+    p_note: cleanNote ?? undefined,
+    p_idempotency_key: key,
+  });
+
+  if (error) {
+    if (error.message.includes('REFUND_NOT_FOUND')) {
+      throw new Error('Refund record not found.');
+    }
+    if (error.message.includes('NOT_GROUP_MEMBER')) {
+      throw new Error('You are not an active member of this group.');
+    }
+    if (error.message.includes('REFUND_NOT_PENDING')) {
+      throw new Error('This refund is no longer pending confirmation.');
+    }
+    if (error.message.includes('REJECTER_MUST_BE_REFUND_RECEIVER')) {
+      throw new Error('Only the member receiving the refund can reject it.');
+    }
+    if (error.message.includes('INVALID_NOTE')) {
+      throw new Error('Rejection note must be 280 characters or less.');
+    }
+    if (error.message.includes('IDEMPOTENCY_KEY_REUSED')) {
+      throw new Error('Idempotency key reused with different parameters.');
+    }
+    throw new Error(error.message || 'Failed to reject refund.');
+  }
+
+  if (!data || typeof data !== 'object') {
+    throw new Error('Failed to reject refund: no data returned from server.');
+  }
+
+  const payload = data as Record<string, unknown>;
+  if (!payload.refund_id || !payload.group_id || payload.status !== 'REJECTED') {
+    throw new Error('Failed to reject refund: invalid response from server.');
+  }
+
+  return {
+    refundId: String(payload.refund_id),
+    groupId: String(payload.group_id),
+    status: 'REJECTED',
+    amountPaise: Number(payload.amount_paise),
+  };
+}
+
+/**
  * Format ISO datetime string into user-friendly display label (e.g. "Today, 6:40 PM" or "27 Nov, 6:40 PM").
  */
 export function formatRideDateTimeLabel(dateTimeIso: string): string {
@@ -1540,7 +1890,7 @@ export function formatRideDateTimeLabel(dateTimeIso: string): string {
 }
 
 /**
- * Fetch group rides, ride shares, and ledger entries from Supabase.
+ * Fetch group rides, ride shares, ledger entries, settlements, refunds, and notifications from Supabase.
  */
 export async function fetchGroupFinancials(
   client: SupabaseClient<Database>,
@@ -1563,7 +1913,16 @@ export async function fetchGroupFinancials(
     throw new Error('Group ID is required.');
   }
 
-  const [ridesRes, sharesRes, ledgerRes, settlementsRes, allocationsRes, notificationsRes] = await Promise.all([
+  const [
+    ridesRes,
+    sharesRes,
+    ledgerRes,
+    settlementsRes,
+    allocationsRes,
+    refundsRes,
+    refundAllocationsRes,
+    notificationsRes,
+  ] = await Promise.all([
     client
       .from('rides')
       .select('*')
@@ -1588,6 +1947,15 @@ export async function fetchGroupFinancials(
       .select('*')
       .eq('group_id', groupId),
     client
+      .from('refunds')
+      .select('*')
+      .eq('group_id', groupId)
+      .order('created_at', { ascending: false }),
+    client
+      .from('refund_allocations')
+      .select('*')
+      .eq('group_id', groupId),
+    client
       .from('notifications')
       .select('*')
       .eq('group_id', groupId)
@@ -1608,6 +1976,12 @@ export async function fetchGroupFinancials(
   }
   if (allocationsRes.error) {
     throw new Error(`Failed to fetch settlement allocations: ${allocationsRes.error.message}`);
+  }
+  if (refundsRes.error) {
+    throw new Error(`Failed to fetch group refunds: ${refundsRes.error.message}`);
+  }
+  if (refundAllocationsRes.error) {
+    throw new Error(`Failed to fetch refund allocations: ${refundAllocationsRes.error.message}`);
   }
   if (notificationsRes.error) {
     throw new Error(`Failed to fetch payment notifications: ${notificationsRes.error.message}`);
@@ -1695,38 +2069,126 @@ export async function fetchGroupFinancials(
     };
   });
 
+  const refundAllocationsByRefundId = new Map<
+    string,
+    Array<{ alloc: RefundAllocation; allocationState?: string }>
+  >();
+  for (const ra of refundAllocationsRes.data ?? []) {
+    const list = refundAllocationsByRefundId.get(ra.refund_id) ?? [];
+    list.push({
+      alloc: {
+        settlementId: ra.settlement_id,
+        rideId: ra.ride_id,
+        debtorMemberId: ra.debtor_member_id,
+        creditorMemberId: ra.creditor_member_id,
+        amountPaise: Number(ra.amount_paise),
+      },
+      allocationState: ra.allocation_state,
+    });
+    refundAllocationsByRefundId.set(ra.refund_id, list);
+  }
+
+  const refunds: RefundRecord[] = (refundsRes.data ?? []).map((r) => {
+    const rawRows = refundAllocationsByRefundId.get(r.id) ?? [];
+    const status = r.status as RefundRecord['status'];
+    const confirmedAllocs =
+      status === 'CONFIRMED'
+        ? rawRows
+            .filter((row) => !row.allocationState || row.allocationState === 'CONFIRMED')
+            .map((row) => row.alloc)
+        : [];
+    const reservedAllocs =
+      status === 'PENDING'
+        ? rawRows
+            .filter((row) => !row.allocationState || row.allocationState === 'RESERVED')
+            .map((row) => row.alloc)
+        : [];
+    return {
+      id: r.id,
+      groupId: r.group_id,
+      originalSettlementId: r.original_settlement_id,
+      refundingMemberId: r.refunding_member_id,
+      refundingNameSnapshot: r.refunding_name_snapshot,
+      receivingMemberId: r.receiving_member_id,
+      receivingNameSnapshot: r.receiving_name_snapshot,
+      amountPaise: Number(r.amount_paise),
+      status,
+      allocations: confirmedAllocs,
+      reservedAllocations: reservedAllocs,
+      createdAtIso: r.created_at,
+      resolvedAtIso: r.resolved_at ?? undefined,
+      idempotencyKey: r.confirmation_idempotency_key,
+      note: r.note ?? undefined,
+      reportedByMemberId: r.reported_by_member_id,
+    };
+  });
+
   const settlementStatusById = new Map<string, SettlementRecord['status']>();
   for (const s of settlements) {
     settlementStatusById.set(s.id, s.status);
   }
 
+  const refundById = new Map<string, RefundRecord>();
+  for (const r of refunds) {
+    refundById.set(r.id, r);
+  }
+
   const notifications: PaymentNotification[] = (notificationsRes.data ?? [])
-    .filter((n) => n.settlement_id !== null)
+    .filter((n) => n.settlement_id !== null || n.refund_id !== null)
     .map((n) => {
-      const settlementId = n.settlement_id as string;
-      const linkedStatus = settlementStatusById.get(settlementId);
+      if (n.settlement_id !== null) {
+        const settlementId = n.settlement_id as string;
+        const linkedStatus = settlementStatusById.get(settlementId);
+        const effectiveStatus: PaymentNotification['status'] =
+          linkedStatus === 'CONFIRMED'
+            ? 'CONFIRMED'
+            : linkedStatus === 'REJECTED'
+              ? 'REJECTED'
+              : (n.status as PaymentNotification['status']);
+
+        return {
+          id: n.id,
+          settlementId,
+          groupId: n.group_id,
+          groupName: '', // Reducer or view attaches group name if needed
+          payerMemberId: n.initiator_member_id,
+          payerNameSnapshot: n.initiator_name_snapshot,
+          recipientMemberId: n.notification_recipient_member_id,
+          recipientNameSnapshot: n.counterparty_name_snapshot,
+          amountPaise: Number(n.amount_paise),
+          paymentMethod: n.payment_method as PaymentMethod,
+          note: n.note ?? undefined,
+          status: effectiveStatus,
+          createdAtIso: n.created_at,
+          resolvedAtIso: n.resolved_at ?? undefined,
+        };
+      }
+
+      const refundId = n.refund_id as string;
+      const linkedRefund = refundById.get(refundId);
       const effectiveStatus: PaymentNotification['status'] =
-        linkedStatus === 'CONFIRMED'
+        linkedRefund?.status === 'CONFIRMED'
           ? 'CONFIRMED'
-          : linkedStatus === 'REJECTED'
+          : linkedRefund?.status === 'REJECTED'
             ? 'REJECTED'
             : (n.status as PaymentNotification['status']);
 
       return {
         id: n.id,
-        settlementId,
+        kind: 'REFUND',
+        refundId,
+        notificationType: n.notification_type,
         groupId: n.group_id,
-        groupName: '', // Reducer or view attaches group name if needed
+        groupName: '',
         payerMemberId: n.initiator_member_id,
         payerNameSnapshot: n.initiator_name_snapshot,
         recipientMemberId: n.notification_recipient_member_id,
         recipientNameSnapshot: n.counterparty_name_snapshot,
         amountPaise: Number(n.amount_paise),
-        paymentMethod: n.payment_method as PaymentMethod,
         note: n.note ?? undefined,
         status: effectiveStatus,
         createdAtIso: n.created_at,
-        resolvedAtIso: n.resolved_at ?? undefined,
+        resolvedAtIso: n.resolved_at ?? linkedRefund?.resolvedAtIso ?? undefined,
       };
     });
 
@@ -1735,6 +2197,7 @@ export async function fetchGroupFinancials(
     rides,
     entries,
     settlements,
+    refunds,
     notifications,
   };
 }

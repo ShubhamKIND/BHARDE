@@ -49,6 +49,17 @@ export interface HomeScreenProps {
     settlementId: string,
     actorMemberId: string,
   ) => void | Promise<void>;
+  onConfirmRefund?: (
+    groupId: string,
+    refundId: string,
+    actorMemberId: string,
+  ) => void | Promise<void>;
+  onRejectRefund?: (
+    groupId: string,
+    refundId: string,
+    actorMemberId: string,
+    note?: string,
+  ) => void | Promise<void>;
   onSelectGroup: (groupId: string) => void;
   onCreateGroup?: (
     name: string,
@@ -62,6 +73,8 @@ export interface HomeScreenProps {
     idempotencyKey?: string,
   ) => Promise<JoinGroupResult>;
 }
+
+const INITIAL_RECENT_ACTIVITY_LIMIT = 5;
 
 function formatGroupCountLabel(count: number): string {
   return `Across ${count} ${count === 1 ? 'group' : 'groups'}`;
@@ -78,12 +91,15 @@ export function HomeScreen({
   financialStatuses = {},
   onConfirmPayment,
   onRejectPayment,
+  onConfirmRefund,
+  onRejectRefund,
   onSelectGroup,
   onCreateGroup,
   onRetryGroupLoad,
   onJoinGroup,
 }: HomeScreenProps) {
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [showAllActivities, setShowAllActivities] = useState(false);
 
   // Create Group form state
   const [groupName, setGroupName] = useState('');
@@ -124,6 +140,11 @@ export function HomeScreen({
   const anyFinancialError = groups.some(
     (group) => financialStatuses[group.id] === 'error',
   );
+  const hasMoreActivities = activities.length > INITIAL_RECENT_ACTIVITY_LIMIT;
+  const isActivityExpanded = showAllActivities && hasMoreActivities;
+  const visibleActivities = isActivityExpanded
+    ? activities
+    : activities.slice(0, INITIAL_RECENT_ACTIVITY_LIMIT);
 
   const openCreateGroupModal = () => {
     if (!unresolvedCreate) {
@@ -360,14 +381,14 @@ export function HomeScreen({
       {/* B2. In-app Payment Notifications */}
       {notifications.length > 0 && onConfirmPayment && onRejectPayment && (
         <section aria-labelledby="payment-notifications-heading" className="space-y-3">
-          <div className="flex items-baseline justify-between">
+          <div className="flex items-baseline justify-between gap-2">
             <h2
               id="payment-notifications-heading"
               className="font-[var(--font-heading)] text-lg font-bold text-[var(--text-primary)]"
             >
               Payment requests
             </h2>
-            <span className="text-xs font-medium text-[var(--text-secondary)]">
+            <span className="tabular-nums text-xs font-medium text-[var(--text-secondary)]">
               {notifications.filter((n) => n.status === 'PENDING_CONFIRMATION').length} pending
             </span>
           </div>
@@ -376,6 +397,8 @@ export function HomeScreen({
             currentUserMemberIdsByGroup={currentUserMemberIdsByGroup}
             onConfirmPayment={onConfirmPayment}
             onRejectPayment={onRejectPayment}
+            onConfirmRefund={onConfirmRefund}
+            onRejectRefund={onRejectRefund}
           />
         </section>
       )}
@@ -529,16 +552,34 @@ export function HomeScreen({
 
       {/* E. Recent Activity Section */}
       <section aria-labelledby="recent-activity-heading" className="space-y-3">
-        <div className="flex items-baseline justify-between">
-          <h2
-            id="recent-activity-heading"
-            className="font-[var(--font-heading)] text-lg font-bold text-[var(--text-primary)]"
-          >
-            Recent activity
-          </h2>
-          <span className="text-xs font-medium text-[var(--text-secondary)]">
-            Latest updates
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-baseline gap-2.5">
+            <h2
+              id="recent-activity-heading"
+              className="font-[var(--font-heading)] text-lg font-bold text-[var(--text-primary)]"
+            >
+              Recent activity
+            </h2>
+            <span className="tabular-nums text-xs font-medium text-[var(--text-secondary)]">
+              {activities.length > 0
+                ? isActivityExpanded
+                  ? `${activities.length} total`
+                  : `Latest ${visibleActivities.length} of ${activities.length}`
+                : 'Latest updates'}
+            </span>
+          </div>
+
+          {hasMoreActivities && (
+            <button
+              type="button"
+              onClick={() => setShowAllActivities((prev) => !prev)}
+              aria-expanded={isActivityExpanded}
+              aria-controls="recent-activity-list"
+              className="inline-flex min-h-11 items-center justify-center rounded-[var(--radius-button)] border border-[var(--border-default)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
+            >
+              {isActivityExpanded ? 'Show less' : `View all (${activities.length})`}
+            </button>
+          )}
         </div>
 
         {activities.length === 0 ? (
@@ -550,44 +591,50 @@ export function HomeScreen({
                 : 'No recent activity yet.'}
           </div>
         ) : (
-          <ul className="editorial-card m-0 list-none divide-y divide-[var(--border-default)] p-0">
-            {activities.map((item) => {
-              const isReceive = item.direction === 'receive';
-              return (
-                <li
-                  key={item.id}
-                  className="flex items-start justify-between gap-3 px-4 py-3.5 sm:items-center sm:gap-4 sm:px-5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="text-sm font-semibold text-[var(--text-primary)]">
-                        {item.type}
-                      </span>
-                      <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
-                        {item.groupName}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-                      <span>{item.detail}</span>
-                      <span aria-hidden="true"> Â· </span>
-                      <span className="whitespace-nowrap">{item.timestamp}</span>
-                    </p>
-                  </div>
-
-                  <span
-                    className={`amount shrink-0 pt-0.5 text-sm font-bold sm:pt-0 sm:text-base ${
-                      isReceive ? 'amount-receive' : 'amount-give'
-                    }`}
+          <div className="editorial-card overflow-hidden">
+            <ul
+              id="recent-activity-list"
+              data-testid="recent-activity-list"
+              className="m-0 max-h-72 list-none divide-y divide-[var(--border-default)] overflow-y-auto overscroll-contain p-0 sm:max-h-80"
+            >
+              {visibleActivities.map((item) => {
+                const isReceive = item.direction === 'receive';
+                return (
+                  <li
+                    key={item.id}
+                    className="flex items-start justify-between gap-3 px-3.5 py-2.5 sm:items-center sm:gap-4 sm:px-5 sm:py-3"
                   >
-                    {isReceive ? '+' : '-'}
-                    {item.amountPaise !== undefined
-                      ? formatPaiseToInr(item.amountPaise)
-                      : formatInr(item.amountInr)}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="text-xs font-semibold text-[var(--text-primary)] sm:text-sm">
+                          {item.type}
+                        </span>
+                        <span className="rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                          {item.groupName}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs leading-snug text-[var(--text-secondary)]">
+                        <span>{item.detail}</span>
+                        <span aria-hidden="true"> · </span>
+                        <span className="tabular-nums whitespace-nowrap">{item.timestamp}</span>
+                      </p>
+                    </div>
+
+                    <span
+                      className={`amount shrink-0 pt-0.5 text-sm font-bold sm:pt-0 sm:text-base ${
+                        isReceive ? 'amount-receive' : 'amount-give'
+                      }`}
+                    >
+                      {isReceive ? '+' : '-'}
+                      {item.amountPaise !== undefined
+                        ? formatPaiseToInr(item.amountPaise)
+                        : formatInr(item.amountInr)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         )}
       </section>
 

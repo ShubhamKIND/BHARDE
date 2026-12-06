@@ -142,6 +142,15 @@ BEGIN
   );
   PERFORM set_config('bharde.r3_id', (v_ride->>'ride_id'), true);
 
+  -- Create an active ride R4 (Alice paid ₹50; Bob owes ₹50) for S_PEND_PAYER so R1 can be
+  -- legitimately cancelled for refund reporting without prematurely voiding S_PEND_PAYER.
+  v_ride := public.rpc_create_ride(
+    v_grp, v_alice, 'R4 Alice->Bob Pending', now(), 5000, 'custom',
+    jsonb_build_array(jsonb_build_object('member_id', v_bob, 'amount_paise', 5000)),
+    '532-r4'
+  );
+  PERFORM set_config('bharde.r4_id', (v_ride->>'ride_id'), true);
+
   -- Test 4: NULL p_new_role produces INVALID_ARGUMENTS (P0400)
   v_ok := false;
   BEGIN
@@ -191,7 +200,7 @@ END $$;
 -- ----------------------------------------------------------------------------
 -- 3. Setup CONFIRMED settlement & CONFIRMED refund + PENDING requests for F-01
 -- ----------------------------------------------------------------------------
--- Bob reports confirmed payment S_CONF (₹40 of R1) -> Alice confirms S_CONF
+-- Bob reports confirmed payment S_CONF (₹40 of R1) and pending payment S_PEND_PAYER (₹30 of active R4)
 SELECT set_config('request.jwt.claims', '{"sub":"bbbbbbbb-2222-2222-2222-222222222222","role":"authenticated"}', true);
 DO $$
 DECLARE
@@ -199,6 +208,7 @@ DECLARE
   v_alice uuid := current_setting('bharde.alice_id')::uuid;
   v_bob uuid := current_setting('bharde.bob_id')::uuid;
   v_r1 uuid := current_setting('bharde.r1_id')::uuid;
+  v_r4 uuid := current_setting('bharde.r4_id')::uuid;
   v_res jsonb;
 BEGIN
   v_res := public.rpc_report_payment(
@@ -210,18 +220,19 @@ BEGIN
   );
   PERFORM set_config('bharde.s_conf_id', (v_res->>'settlement_id'), true);
 
-  -- Also Bob reports PENDING settlement S_PEND_PAYER (₹30 of R1)
+  -- Also Bob reports PENDING settlement S_PEND_PAYER (₹30 of active R4)
   v_res := public.rpc_report_payment(
     v_grp, v_alice, 3000, 'MANUAL_UPI',
     jsonb_build_array(jsonb_build_object(
-      'ride_id', v_r1, 'debtor_member_id', v_bob, 'creditor_member_id', v_alice, 'amount_paise', 3000
+      'ride_id', v_r4, 'debtor_member_id', v_bob, 'creditor_member_id', v_alice, 'amount_paise', 3000
     )),
     'Pending payer leaves', '532-s-pend-payer'
   );
   PERFORM set_config('bharde.s_pend_payer_id', (v_res->>'settlement_id'), true);
 END $$;
 
--- Alice confirms S_CONF, then reports CONFIRMED refund RF_CONF (₹10) and PENDING refund RF_PEND (₹10)
+-- Alice confirms S_CONF, cancels R1 (Phase 5.7 RPC-002 requires ride cancellation before refunds;
+-- S_CONF remains CONFIRMED), then reports CONFIRMED refund RF_CONF (₹10) and PENDING refund RF_PEND (₹10)
 SELECT set_config('request.jwt.claims', '{"sub":"aaaaaaaa-1111-1111-1111-111111111111","role":"authenticated"}', true);
 DO $$
 DECLARE
@@ -232,6 +243,7 @@ DECLARE
   v_res jsonb;
 BEGIN
   PERFORM public.rpc_confirm_payment(v_s_conf, '532-s-conf-ack');
+  PERFORM public.rpc_cancel_ride(v_r1, '532-r1-cancel');
 
   v_res := public.rpc_report_refund(
     v_s_conf, 1000,
@@ -441,6 +453,7 @@ DECLARE
   v_res jsonb;
 BEGIN
   PERFORM public.rpc_confirm_payment(v_s_r3, '532-s-r3-ack');
+  PERFORM public.rpc_cancel_ride(v_r3, '532-r3-cancel');
   v_res := public.rpc_report_refund(
     v_s_r3, 2000,
     jsonb_build_array(jsonb_build_object(

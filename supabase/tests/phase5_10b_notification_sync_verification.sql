@@ -293,25 +293,42 @@ BEGIN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: confirm after reject did not raise P0409';
   END IF;
 
-  -- Confirm S_CANCEL_CONF before cancelling R2; save its original resolved_at
+  -- Confirm S_CANCEL_CONF before cancelling R2
   PERFORM public.rpc_confirm_payment(v_s_cancel_conf, '510b-confirm-s-cancel-conf');
-  SELECT resolved_at::text INTO v_req_status
-  FROM public.notifications
+END $$;
+
+-- Deliberately age S_CANCEL_CONF's receiver notification resolved_at to a fixed past
+-- timestamp (as postgres, since authenticated lacks UPDATE on resolved_at) so Test 6
+-- detects any accidental resolved_at = now() overwrite inside the same transaction.
+RESET ROLE;
+DO $$
+DECLARE
+  v_s_cancel_conf uuid := current_setting('bharde.s_cancel_conf_id')::uuid;
+  v_fixed_ts timestamptz := '2020-01-01T00:00:00Z'::timestamptz;
+  v_rows integer;
+BEGIN
+  UPDATE public.notifications
+  SET resolved_at = v_fixed_ts
   WHERE settlement_id = v_s_cancel_conf
     AND notification_type = 'PAYMENT_CONFIRMATION_REQUESTED';
-  PERFORM set_config('bharde.s_cancel_conf_orig_resolved_at', v_req_status, true);
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  IF v_rows <> 1 THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: expected 1 row when aging S_CANCEL_CONF notification, got %', v_rows;
+  END IF;
+  PERFORM set_config('bharde.s_cancel_conf_orig_resolved_at', '2020-01-01T00:00:00Z', true);
 END $$;
 
 -- ----------------------------------------------------------------------------
 -- 6. Tests 3, 6: Cancel Ride R2 -> Pending S_CANCEL_PEND resolved; Confirmed S_CANCEL_CONF untouched
 -- ----------------------------------------------------------------------------
+SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"aaaaaaaa-1001-4000-8000-000000000001","role":"authenticated"}', true);
 DO $$
 DECLARE
   v_r2 uuid := current_setting('bharde.r2_id')::uuid;
   v_s_cancel_pend uuid := current_setting('bharde.s_cancel_pend_id')::uuid;
   v_s_cancel_conf uuid := current_setting('bharde.s_cancel_conf_id')::uuid;
-  v_orig_resolved_at text := current_setting('bharde.s_cancel_conf_orig_resolved_at');
+  v_orig_resolved_at timestamptz := current_setting('bharde.s_cancel_conf_orig_resolved_at')::timestamptz;
   v_res jsonb;
   v_req_status text;
   v_req_resolved timestamptz;
@@ -332,13 +349,13 @@ BEGIN
       v_req_status, v_req_resolved;
   END IF;
 
-  -- Test 6: Already-CONFIRMED settlement S_CANCEL_CONF notification untouched
+  -- Test 6: Already-CONFIRMED settlement S_CANCEL_CONF notification untouched (status and aged resolved_at)
   SELECT status, resolved_at INTO v_req_status, v_req_resolved
   FROM public.notifications
   WHERE settlement_id = v_s_cancel_conf
     AND notification_type = 'PAYMENT_CONFIRMATION_REQUESTED';
 
-  IF v_req_status IS DISTINCT FROM 'CONFIRMED' OR v_req_resolved::text IS DISTINCT FROM v_orig_resolved_at THEN
+  IF v_req_status IS DISTINCT FROM 'CONFIRMED' OR v_req_resolved IS DISTINCT FROM v_orig_resolved_at THEN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: S_CANCEL_CONF notification altered on ride cancel (status=%, resolved_at=% vs %)',
       v_req_status, v_req_resolved, v_orig_resolved_at;
   END IF;
@@ -388,11 +405,57 @@ END $$;
 SELECT set_config('request.jwt.claims', '{"sub":"aaaaaaaa-1001-4000-8000-000000000001","role":"authenticated"}', true);
 DO $$
 DECLARE
+  v_grp uuid := current_setting('bharde.grp_id')::uuid;
   v_s_conf uuid := current_setting('bharde.s_conf_id')::uuid;
   v_s_rej uuid := current_setting('bharde.s_rej_id')::uuid;
+  v_s_cancel_conf uuid := current_setting('bharde.s_cancel_conf_id')::uuid;
+  v_s_cancel_pend uuid := current_setting('bharde.s_cancel_pend_id')::uuid;
   v_cnt integer;
+  v_status text;
+  v_resolved timestamptz;
   v_denied boolean;
 BEGIN
+  -- Positive RLS assertion: Alice can read all 4 of her resolved PAYMENT_CONFIRMATION_REQUESTED notifications
+  SELECT count(*) INTO v_cnt
+  FROM public.notifications
+  WHERE group_id = v_grp
+    AND notification_type = 'PAYMENT_CONFIRMATION_REQUESTED';
+  IF v_cnt <> 4 THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: receiver Alice expected 4 PAYMENT_CONFIRMATION_REQUESTED rows via RLS, got %', v_cnt;
+  END IF;
+
+  SELECT status, resolved_at INTO v_status, v_resolved
+  FROM public.notifications
+  WHERE settlement_id = v_s_conf
+    AND notification_type = 'PAYMENT_CONFIRMATION_REQUESTED';
+  IF v_status IS DISTINCT FROM 'CONFIRMED' OR v_resolved IS NULL THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: Alice RLS read for S_CONF unexpected (status=%, resolved=%)', v_status, v_resolved;
+  END IF;
+
+  SELECT status, resolved_at INTO v_status, v_resolved
+  FROM public.notifications
+  WHERE settlement_id = v_s_rej
+    AND notification_type = 'PAYMENT_CONFIRMATION_REQUESTED';
+  IF v_status IS DISTINCT FROM 'REJECTED' OR v_resolved IS NULL THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: Alice RLS read for S_REJ unexpected (status=%, resolved=%)', v_status, v_resolved;
+  END IF;
+
+  SELECT status, resolved_at INTO v_status, v_resolved
+  FROM public.notifications
+  WHERE settlement_id = v_s_cancel_conf
+    AND notification_type = 'PAYMENT_CONFIRMATION_REQUESTED';
+  IF v_status IS DISTINCT FROM 'CONFIRMED' OR v_resolved IS DISTINCT FROM '2020-01-01T00:00:00Z'::timestamptz THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: Alice RLS read for S_CANCEL_CONF unexpected (status=%, resolved=%)', v_status, v_resolved;
+  END IF;
+
+  SELECT status, resolved_at INTO v_status, v_resolved
+  FROM public.notifications
+  WHERE settlement_id = v_s_cancel_pend
+    AND notification_type = 'PAYMENT_CONFIRMATION_REQUESTED';
+  IF v_status IS DISTINCT FROM 'REJECTED' OR v_resolved IS NULL THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: Alice RLS read for S_CANCEL_PEND unexpected (status=%, resolved=%)', v_status, v_resolved;
+  END IF;
+
   SELECT count(*) INTO v_cnt
   FROM public.notifications
   WHERE settlement_id IN (v_s_conf, v_s_rej)

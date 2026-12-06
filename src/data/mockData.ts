@@ -1,4 +1,4 @@
-export type NavSection = 'home' | 'activity' | 'chat' | 'profile';
+export type NavSection = 'home' | 'activity' | 'profile';
 export type GroupSection = 'overview' | 'rides' | 'settlements' | 'chat';
 
 export interface NavItem {
@@ -22,7 +22,7 @@ export interface GroupSummary {
 export interface ActivityItem {
   id: string;
   groupId: string;
-  type: 'Ride added' | 'Payment confirmed' | 'Settlement recorded';
+  type: 'Ride added' | 'Payment confirmed' | 'Settlement recorded' | 'Refund confirmed';
   detail: string;
   groupName: string;
   timestamp: string;
@@ -101,14 +101,6 @@ export const NAV_ITEMS: NavItem[] = [
     description:
       'A chronological ledger of every shared rickshaw fare, payment confirmation, and settlement across your groups.',
     previewNote: 'Full ride filters and itemized split breakdowns will appear here.',
-  },
-  {
-    id: 'chat',
-    label: 'Chat',
-    heading: 'Chat',
-    description:
-      'Lightweight group threads tied to your rides so you can coordinate pickups and confirm UPI payments in one place.',
-    previewNote: 'Group ride threads and payment nudges will appear here.',
   },
   {
     id: 'profile',

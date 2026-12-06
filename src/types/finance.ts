@@ -100,9 +100,14 @@ export type PaymentNotificationStatus =
   | 'CONFIRMED'
   | 'REJECTED';
 
+export type NotificationKind = 'PAYMENT' | 'REFUND';
+
 export interface PaymentNotification {
   readonly id: string;
-  readonly settlementId: string;
+  readonly kind?: NotificationKind;
+  readonly settlementId?: string;
+  readonly refundId?: string;
+  readonly notificationType?: string;
   readonly groupId: string;
   readonly groupName: string;
   readonly payerMemberId: string;
@@ -110,7 +115,7 @@ export interface PaymentNotification {
   readonly recipientMemberId: string;
   readonly recipientNameSnapshot: string;
   readonly amountPaise: number;
-  readonly paymentMethod: PaymentMethod;
+  readonly paymentMethod?: PaymentMethod;
   readonly note?: string;
   readonly status: PaymentNotificationStatus;
   readonly createdAtIso: string;
@@ -196,6 +201,7 @@ export interface RefundAllocation {
 export interface RefundRecord {
   readonly id: string;
   readonly groupId: string;
+  readonly originalSettlementId?: string;
   readonly refundingMemberId: string;
   readonly refundingNameSnapshot: string;
   readonly receivingMemberId: string;
@@ -208,6 +214,8 @@ export interface RefundRecord {
   readonly createdAtIso: string;
   readonly resolvedAtIso?: string;
   readonly idempotencyKey: string;
+  readonly note?: string;
+  readonly reportedByMemberId?: string;
 }
 
 // ---------------------------------------------------------------------------

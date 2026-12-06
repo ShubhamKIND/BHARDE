@@ -299,6 +299,24 @@ export function deriveSeedActivities(
         direction: isCurrentUserReceiver ? 'receive' : 'give',
       });
     }
+
+    for (const refund of state.refunds) {
+      if (refund.status !== 'CONFIRMED') continue;
+      const isCurrentUserReceiver = refund.receivingMemberId === currentUserId;
+      items.push({
+        id: `act-${refund.id}`,
+        groupId: group.id,
+        type: 'Refund confirmed',
+        detail: isCurrentUserReceiver
+          ? `${refund.refundingNameSnapshot} refunded you`
+          : `${refund.receivingNameSnapshot} confirmed your refund`,
+        groupName: group.name,
+        timestamp: (refund.resolvedAtIso ?? refund.createdAtIso).slice(0, 10),
+        amountInr: Math.trunc(refund.amountPaise / 100),
+        amountPaise: refund.amountPaise,
+        direction: isCurrentUserReceiver ? 'receive' : 'give',
+      });
+    }
   }
 
   return items;

@@ -1,9 +1,9 @@
 # BHARDE Phase 5.7 — AI Studio + Supabase Cloud Verification Report
 
-- **Run ID:** `ace8ffa79abc5ef8992e63e391548aad`
+- **Run ID:** `45aa7191e99ba9e6dc8159a782e2328e`
 - **Verdict:** **PASS**
-- **Started At:** 2026-12-01T19:30:57.292Z
-- **Finished At:** 2026-12-01T19:40:12.429Z
+- **Started At:** 2026-12-03T14:43:40.413Z
+- **Finished At:** 2026-12-03T14:52:58.264Z
 
 ## 0. Prior Run Recovery & State Preservation
 
@@ -17,7 +17,7 @@
 
 - **Node.js:** v22.23.5
 - **pg Driver Installed:** true
-- **Local Migration Count:** 11
+- **Local Migration Count:** 12
 - **DB Connection URL Configured:** true
 - **Approved Test Project Ref Configured:** true
 - **Isolated Test DB Confirmation Flag:** true
@@ -41,7 +41,7 @@
 ## 4. Migration Ledger & Definition Verification
 
 - **Previously Applied (Preserved in Ledger):** 11
-- **Newly Applied In This Run:** 0
+- **Newly Applied In This Run:** 1
 - **RLS Enabled Tables:** 12
 - **SECURITY DEFINER RPCs:** 7
 - **Append-Only Ledger Triggers:** true
@@ -50,10 +50,10 @@
 ## 5. Pre-Suite Barrier Synchronization Validation
 
 - **Status:** PASS
-- **Distinct Concurrent PIDs:** 40744 vs 40746
+- **Distinct Concurrent PIDs:** 240900 vs 240874
 - **Holder Row Locks on `phase5_7.barriers` While Waiting:** 0
-- **Controller `waitUntilReached` Latency:** 3713ms
-- **Controller `release` Latency:** 1386ms
+- **Controller `waitUntilReached` Latency:** 3670ms
+- **Controller `release` Latency:** 1247ms
 - **Timeout & Cleanup Verified:** 2s timeout, 0 abandoned locks remaining
 
 ## 6. Newly Executed Concurrency & Integrity Scenarios (A–G)
@@ -79,14 +79,14 @@
 
 ## 8. Stage Timeline
 
-- `2026-12-01T19:30:57.293Z` — **CAPABILITY_CHECK**
-- `2026-12-01T19:30:57.304Z` — **TARGET_VALIDATION**
-- `2026-12-01T19:30:57.305Z` — **PREFLIGHT**
-- `2026-12-01T19:31:00.685Z` — **MIGRATE**
-- `2026-12-01T19:31:17.171Z` — **VERIFY**
-- `2026-12-01T19:31:29.657Z` — **BARRIER_VALIDATION**
-- `2026-12-01T19:31:57.628Z` — **TEST_CONCURRENCY**
-- `2026-12-01T19:36:23.720Z` — **TEST_BOUNDARIES**
-- `2026-12-01T19:40:09.796Z` — **CLEANUP**
-- `2026-12-01T19:40:12.429Z` — **REPORT**
+- `2026-12-03T14:43:40.414Z` — **CAPABILITY_CHECK**
+- `2026-12-03T14:43:40.428Z` — **TARGET_VALIDATION**
+- `2026-12-03T14:43:40.429Z` — **PREFLIGHT**
+- `2026-12-03T14:43:44.075Z` — **MIGRATE**
+- `2026-12-03T14:44:04.039Z` — **VERIFY**
+- `2026-12-03T14:44:16.821Z` — **BARRIER_VALIDATION**
+- `2026-12-03T14:44:44.875Z` — **TEST_CONCURRENCY**
+- `2026-12-03T14:49:08.350Z` — **TEST_BOUNDARIES**
+- `2026-12-03T14:52:55.747Z` — **CLEANUP**
+- `2026-12-03T14:52:58.263Z` — **REPORT**
 

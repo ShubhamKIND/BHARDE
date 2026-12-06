@@ -2,11 +2,11 @@ import { useReducer, useEffect, useState, useCallback, useRef, type ReactNode } 
 import './App.css';
 import { AddRideModal, type NewRidePayload } from './components/AddRideModal';
 import type { ReportPaymentFormPayload } from './components/RecordPaymentModal';
+import type { ReportRefundFormPayload } from './components/ReportRefundModal';
 import { GroupWorkspace } from './components/GroupWorkspace';
 import { HomeScreen } from './components/HomeScreen';
 import {
   ActivityIcon,
-  ChatIcon,
   HomeIcon,
   PlusIcon,
   ProfileIcon,
@@ -34,6 +34,9 @@ import {
   reportPayment,
   confirmPayment,
   rejectPayment,
+  reportRefund,
+  confirmRefund,
+  rejectRefund,
   generateIdempotencyKey,
 } from './lib/groupService';
 import { supabase } from './lib/supabase';
@@ -90,7 +93,6 @@ function needsOnboarding(displayName: string | null | undefined): boolean {
 const SECTION_ICONS: Record<NavSection, ReactNode> = {
   home: <HomeIcon className="h-5 w-5" />,
   activity: <ActivityIcon className="h-5 w-5" />,
-  chat: <ChatIcon className="h-5 w-5" />,
   profile: <ProfileIcon className="h-5 w-5" />,
 };
 
@@ -304,7 +306,7 @@ function App() {
     try {
       const result = await cancelRide(supabase, { rideId, idempotencyKey });
       // On confirmed success, refresh group financials from backend
-      void fetchFinancialsForGroup(groupId, currentUserId);
+      await fetchFinancialsForGroup(groupId, currentUserId);
       return result;
     } catch (err: unknown) {
       // If the ride was already cancelled (e.g. concurrent cancellation or recovered idempotency outcome),
@@ -314,7 +316,7 @@ function App() {
         (err.message.includes('already been cancelled') ||
           err.message.includes('RIDE_ALREADY_CANCELLED'))
       ) {
-        void fetchFinancialsForGroup(groupId, currentUserId);
+        await fetchFinancialsForGroup(groupId, currentUserId);
         return {
           rideId,
           groupId,
@@ -422,6 +424,11 @@ function App() {
   const selectedGroup = selectedGroupId
     ? appState.groups.find((group) => group.id === selectedGroupId) ?? null
     : null;
+
+  const isGroupChatActive =
+    activeSection === 'home' &&
+    Boolean(selectedGroup) &&
+    groupSection === 'chat';
 
   const homeProjection = deriveHomeProjection(
     appState.groups,
@@ -557,10 +564,12 @@ function App() {
 
   // Phase 5.6.5: Stable operation idempotency keys across ambiguous failures and synchronous locks
   const paymentOpKeysRef = useRef<Record<string, string>>({});
+  const refundOpKeysRef = useRef<Record<string, string>>({});
   const inFlightPaymentOpsRef = useRef<Record<string, boolean>>({});
 
   useEffect(() => {
     paymentOpKeysRef.current = {};
+    refundOpKeysRef.current = {};
   }, [currentUserId]);
 
   const handleReportPayment = async (payload: ReportPaymentFormPayload) => {
@@ -686,7 +695,7 @@ function App() {
             return;
           }
           dispatch({ type: 'CLEAR_PENDING_PAYMENT_SUBMISSION' });
-          void fetchFinancialsForGroup(payload.groupId, currentUserId);
+          await fetchFinancialsForGroup(payload.groupId, currentUserId);
         } catch (err: unknown) {
           const message =
             err instanceof Error
@@ -777,7 +786,7 @@ function App() {
               return;
             }
             dispatch({ type: 'CLEAR_PENDING_PAYMENT_SUBMISSION' });
-            void fetchFinancialsForGroup(pending.groupId, currentUserId);
+            await fetchFinancialsForGroup(pending.groupId, currentUserId);
           } catch (err: unknown) {
             const message =
               err instanceof Error
@@ -902,6 +911,130 @@ function App() {
         err instanceof Error
           ? err.message
           : 'Failed to reject payment. Please try again.';
+      dispatch({ type: 'SET_ERROR', error: message });
+    } finally {
+      delete inFlightPaymentOpsRef.current[inFlightKey];
+    }
+  };
+
+  const handleReportRefund = async (payload: ReportRefundFormPayload) => {
+    if (!currentUserId) {
+      throw new Error('Sign in to report a refund.');
+    }
+
+    const opLockKey = `report_refund:${payload.originalSettlementId}:${payload.rideId}`;
+    if (inFlightPaymentOpsRef.current[opLockKey]) {
+      return;
+    }
+    inFlightPaymentOpsRef.current[opLockKey] = true;
+    dispatch({ type: 'CLEAR_ERROR' });
+
+    try {
+      await reportRefund(supabase, {
+        originalSettlementId: payload.originalSettlementId,
+        amountPaise: payload.amountPaise,
+        allocations: [
+          {
+            rideId: payload.rideId,
+            debtorMemberId: payload.debtorMemberId,
+            creditorMemberId: payload.creditorMemberId,
+            amountPaise: payload.amountPaise,
+          },
+        ],
+        note: payload.note,
+        idempotencyKey: payload.idempotencyKey,
+      });
+
+      await fetchFinancialsForGroup(payload.groupId, currentUserId);
+    } finally {
+      delete inFlightPaymentOpsRef.current[opLockKey];
+    }
+  };
+
+  const handleConfirmRefund = async (
+    groupId: string,
+    refundId: string,
+    actorMemberId: string,
+  ) => {
+    void actorMemberId;
+    if (!currentUserId) {
+      dispatch({ type: 'SET_ERROR', error: 'Sign in to confirm a refund.' });
+      return;
+    }
+
+    const inFlightKey = `refund:${refundId}`;
+    const opLockKey = `confirm_refund:${refundId}`;
+    if (inFlightPaymentOpsRef.current[inFlightKey]) {
+      return;
+    }
+    inFlightPaymentOpsRef.current[inFlightKey] = true;
+    dispatch({ type: 'CLEAR_ERROR' });
+
+    let opKey = refundOpKeysRef.current[opLockKey];
+    if (!opKey) {
+      opKey = generateIdempotencyKey();
+      refundOpKeysRef.current[opLockKey] = opKey;
+    }
+
+    try {
+      await confirmRefund(supabase, {
+        refundId,
+        idempotencyKey: opKey,
+      });
+
+      delete refundOpKeysRef.current[opLockKey];
+      await fetchFinancialsForGroup(groupId, currentUserId);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Failed to confirm refund. Please try again.';
+      dispatch({ type: 'SET_ERROR', error: message });
+    } finally {
+      delete inFlightPaymentOpsRef.current[inFlightKey];
+    }
+  };
+
+  const handleRejectRefund = async (
+    groupId: string,
+    refundId: string,
+    actorMemberId: string,
+    note?: string,
+  ) => {
+    void actorMemberId;
+    if (!currentUserId) {
+      dispatch({ type: 'SET_ERROR', error: 'Sign in to reject a refund.' });
+      return;
+    }
+
+    const inFlightKey = `refund:${refundId}`;
+    const opLockKey = `reject_refund:${refundId}`;
+    if (inFlightPaymentOpsRef.current[inFlightKey]) {
+      return;
+    }
+    inFlightPaymentOpsRef.current[inFlightKey] = true;
+    dispatch({ type: 'CLEAR_ERROR' });
+
+    let opKey = refundOpKeysRef.current[opLockKey];
+    if (!opKey) {
+      opKey = generateIdempotencyKey();
+      refundOpKeysRef.current[opLockKey] = opKey;
+    }
+
+    try {
+      await rejectRefund(supabase, {
+        refundId,
+        note,
+        idempotencyKey: opKey,
+      });
+
+      delete refundOpKeysRef.current[opLockKey];
+      await fetchFinancialsForGroup(groupId, currentUserId);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Failed to reject refund. Please try again.';
       dispatch({ type: 'SET_ERROR', error: message });
     } finally {
       delete inFlightPaymentOpsRef.current[inFlightKey];
@@ -1069,7 +1202,13 @@ function App() {
 
       {/* Main Content Area */}
       <main className="flex-1">
-        <div className="mx-auto w-full max-w-3xl px-4 py-6 pb-36 md:px-10 md:py-10 md:pb-12">
+        <div
+          className={`mx-auto w-full max-w-3xl px-4 py-6 md:px-10 md:py-10 md:pb-12 ${
+            isGroupChatActive
+              ? 'pb-[calc(6rem+env(safe-area-inset-bottom))]'
+              : 'pb-36'
+          }`}
+        >
           {oauthNotice && (
             <div
               role={oauthNotice.type === 'error' ? 'alert' : 'status'}
@@ -1116,6 +1255,8 @@ function App() {
             selectedGroup && selectedGroupProjection ? (
               <GroupWorkspace
                 group={selectedGroup}
+                currentUserId={currentUserId}
+                isGroupAccessible={Boolean(selectedGroup)}
                 members={[...appState.members]}
                 projection={selectedGroupProjection}
                 activities={[...appState.activities]}
@@ -1130,6 +1271,9 @@ function App() {
                 onReportPayment={handleReportPayment}
                 onConfirmPayment={handleConfirmPayment}
                 onRejectPayment={handleRejectPayment}
+                onReportRefund={handleReportRefund}
+                onConfirmRefund={handleConfirmRefund}
+                onRejectRefund={handleRejectRefund}
                 onLeaveGroup={handleLeaveGroup}
                 onRemoveMember={handleRemoveMember}
                 onChangeMemberRole={handleChangeMemberRole}
@@ -1185,6 +1329,8 @@ function App() {
                   currentUserMemberIdsByGroup={currentUserMemberIdsByGroup}
                   onConfirmPayment={handleConfirmPayment}
                   onRejectPayment={handleRejectPayment}
+                  onConfirmRefund={handleConfirmRefund}
+                  onRejectRefund={handleRejectRefund}
                   onSelectGroup={handleSelectGroup}
                   onCreateGroup={handleCreateGroup}
                   onRetryGroupLoad={handleRetryCreatedGroupLoad}
@@ -1203,36 +1349,12 @@ function App() {
               onRetryGroups={retryGroups}
               onRetryFinancials={handleRetryFinancials}
             />
-          ) : activeSection === 'chat' ? (
-            <section aria-labelledby="chat-heading" className="space-y-6">
-              <div>
-                <p className="text-xs font-semibold tracking-wider text-[var(--text-secondary)] uppercase">
-                  BHARDE.
-                </p>
-                <h1
-                  id="chat-heading"
-                  className="mt-1 font-[var(--font-heading)] text-3xl font-extrabold tracking-tight text-[var(--text-primary)]"
-                >
-                  Chat
-                </h1>
-                <p className="mt-2 max-w-lg text-sm leading-relaxed text-[var(--text-secondary)]">
-                  Group messages are not stored for your account yet.
-                </p>
-              </div>
-              <div className="editorial-card p-5 sm:p-6">
-                <p className="text-sm font-medium text-[var(--text-primary)]">
-                  Chat is unavailable
-                </p>
-                <p className="mt-1 text-sm text-[var(--text-secondary)]">
-                  There is no message history to show. Messages you type are not saved, and this screen does not include sample conversations.
-                </p>
-              </div>
-            </section>
           ) : activeSection === 'profile' ? (
             <ProfileScreen
               userId={user?.id ?? null}
               profile={profile}
               onSignOut={() => void signOut()}
+              onProfileUpdated={() => refreshProfile()}
             />
           ) : (
             <SectionPlaceholder section={currentNavItem} />
@@ -1240,25 +1362,27 @@ function App() {
         </div>
       </main>
 
-      {/* Mobile Floating Add Ride Action */}
-      <div className="fab-safe fixed right-4 z-30 md:hidden">
-        <button
-          type="button"
-          onClick={() => handleOpenAddRide()}
-          aria-label="Add Ride"
-          className="inline-flex min-h-12 items-center gap-2 rounded-[var(--radius-button)] bg-[var(--color-ink-black)] px-5 py-3 text-sm font-semibold text-[var(--color-card-white)] shadow-md transition-opacity hover:opacity-90"
-        >
-          <PlusIcon className="h-4 w-4" />
-          <span>Add Ride</span>
-        </button>
-      </div>
+      {/* Mobile Floating Add Ride Action (hidden in Chat tab so it does not overlap composer; header Add Ride stays available) */}
+      {!isGroupChatActive && (
+        <div className="fab-safe fixed right-4 z-30 md:hidden">
+          <button
+            type="button"
+            onClick={() => handleOpenAddRide()}
+            aria-label="Add Ride"
+            className="inline-flex min-h-12 items-center gap-2 rounded-[var(--radius-button)] bg-[var(--color-ink-black)] px-5 py-3 text-sm font-semibold text-[var(--color-card-white)] shadow-md transition-opacity hover:opacity-90"
+          >
+            <PlusIcon className="h-4 w-4" />
+            <span>Add Ride</span>
+          </button>
+        </div>
+      )}
 
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
         className="bottom-nav-safe fixed inset-x-0 bottom-0 z-20 border-t border-[var(--border-default)] bg-[var(--bg-surface)]/95 px-2 pt-1.5 backdrop-blur-sm md:hidden"
       >
-        <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
+        <div className="mx-auto grid max-w-md grid-cols-3 gap-1">
           {NAV_ITEMS.map((item) => {
             const isActive = item.id === activeSection;
             return (

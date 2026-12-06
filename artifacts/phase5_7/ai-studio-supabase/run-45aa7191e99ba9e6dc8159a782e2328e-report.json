@@ -1,0 +1,1771 @@
+{
+  "runId": "45aa7191e99ba9e6dc8159a782e2328e",
+  "environment": "google-ai-studio-supabase-cloud",
+  "verdict": "PASS",
+  "startedAt": "2026-12-03T14:43:40.413Z",
+  "finishedAt": "2026-12-03T14:52:58.264Z",
+  "recoveryContext": {
+    "recoveredRunId": "747e6d7286ce3118ee41b712491f9af8",
+    "recoveryEvidenceFile": "artifacts/phase5_7/ai-studio-supabase/run-747e6d7286ce3118ee41b712491f9af8-recovery.json",
+    "remainingTestSessions": 0,
+    "remainingLocks": 0,
+    "preservedMigrationCount": 11
+  },
+  "capability": {
+    "nodeVersion": "v22.23.5",
+    "pgInstalled": true,
+    "localMigrationCount": 12,
+    "envSource": "ai-studio-dev-environ",
+    "hasConnectionUrl": true,
+    "hasApprovedRef": true,
+    "isolatedTestConfirmed": true
+  },
+  "target": {
+    "host": "aws-0-ap-south-1.pooler.supabase.com",
+    "port": 5432,
+    "database": "postgres",
+    "user": "postgres.kofhqrljewzcplsmetdn",
+    "projectRef": "kofhqrljewzcplsmetdn",
+    "sslMode": "require",
+    "sslEnabled": true,
+    "sslRejectUnauthorized": false,
+    "sslCustomCaProvided": false,
+    "passwordBracketed": false,
+    "passwordLooksLikePlaceholder": false
+  },
+  "preflight": {
+    "postgres_version": "PostgreSQL 17.12 on aarch64-unknown-linux-gnu, compiled by gcc (GCC) 15.2.0, 64-bit",
+    "server_version_num": "170012",
+    "current_database": "postgres",
+    "current_user": "postgres",
+    "session_user": "postgres",
+    "inet_server_port": 5432,
+    "pg_backend_pid": 240874,
+    "db_internal_ssl_in_use": false,
+    "db_internal_ssl_version": null,
+    "rolsuper": false,
+    "rolbypassrls": true,
+    "has_authenticated_role": true,
+    "has_anon_role": true,
+    "has_supabase_auth_admin": true,
+    "has_pg_read_all_stats": true,
+    "has_pg_signal_backend": true,
+    "has_auth_users": true,
+    "has_auth_uid": true,
+    "has_supabase_migrations": false,
+    "public_table_count": 12,
+    "auth_users_count": 177,
+    "client_tls_encrypted": true,
+    "client_tls_protocol": "TLSv1.3",
+    "client_tls_cipher": "TLS_AES_256_GCM_SHA384",
+    "ssl_in_use": true,
+    "ssl_version": "TLSv1.3",
+    "concurrent_connections_verified": true,
+    "authenticated_role_switch_verified": true
+  },
+  "barrierValidation": {
+    "status": "PASS",
+    "startedAt": "2026-12-03T14:44:16.821Z",
+    "finishedAt": "2026-12-03T14:44:44.875Z",
+    "holderPid": 240900,
+    "workerPid": 240874,
+    "distinctConcurrentPids": true,
+    "holderBarrierRowLocksWhileWaiting": 0,
+    "waitUntilReachedMs": 3670,
+    "releaseMs": 1247,
+    "timeoutVerifiedAfterSeconds": 2,
+    "abandonedLocksRemaining": 0
+  },
+  "stages": [
+    {
+      "name": "CAPABILITY_CHECK",
+      "at": "2026-12-03T14:43:40.414Z"
+    },
+    {
+      "name": "TARGET_VALIDATION",
+      "at": "2026-12-03T14:43:40.428Z"
+    },
+    {
+      "name": "PREFLIGHT",
+      "at": "2026-12-03T14:43:40.429Z"
+    },
+    {
+      "name": "MIGRATE",
+      "at": "2026-12-03T14:43:44.075Z"
+    },
+    {
+      "name": "VERIFY",
+      "at": "2026-12-03T14:44:04.039Z"
+    },
+    {
+      "name": "BARRIER_VALIDATION",
+      "at": "2026-12-03T14:44:16.821Z"
+    },
+    {
+      "name": "TEST_CONCURRENCY",
+      "at": "2026-12-03T14:44:44.875Z"
+    },
+    {
+      "name": "TEST_BOUNDARIES",
+      "at": "2026-12-03T14:49:08.350Z"
+    },
+    {
+      "name": "CLEANUP",
+      "at": "2026-12-03T14:52:55.747Z"
+    },
+    {
+      "name": "REPORT",
+      "at": "2026-12-03T14:52:58.263Z"
+    }
+  ],
+  "records": [
+    {
+      "name": "local_migrations",
+      "at": "2026-12-03T14:43:40.425Z",
+      "value": [
+        {
+          "version": "20261128000001",
+          "file": "20261128000001_phase5_2_core_schema.sql",
+          "sha256": "5f010e0d650ea4c1e9c73e8a5c485d7551dacb54b292c4a35600030f4baa6b56"
+        },
+        {
+          "version": "20261128000002",
+          "file": "20261128000002_phase5_2_rls_and_helpers.sql",
+          "sha256": "4a3fdc8babde35f2102f4550906cda6f6328270625cbe225e1e0676a0083728e"
+        },
+        {
+          "version": "20261128000003",
+          "file": "20261128000003_phase5_2_integrity_remediation.sql",
+          "sha256": "39d4d3615fc3e78fb6ab328fab4694194a274727d38529fc0df33a3a498af6f2"
+        },
+        {
+          "version": "20261128000004",
+          "file": "20261128000004_phase5_3_1_schema_and_idempotency.sql",
+          "sha256": "5a2787e8a7743e9341a6bcdd8274f21f9cdc4eb9a2742f40b2945c3422fcba1c"
+        },
+        {
+          "version": "20261128000005",
+          "file": "20261128000005_phase5_3_1_rpcs.sql",
+          "sha256": "ea9efaf5d09c87ba337b20b791ec2935fef9a3b0ca55238a02d54e7a5135c117"
+        },
+        {
+          "version": "20261128000006",
+          "file": "20261128000006_phase5_3_2_remediation.sql",
+          "sha256": "86f89dca443a9d6c3421f9f0b8b1fc67d62ede154f0aa97d789cb0f2c9203da8"
+        },
+        {
+          "version": "20261128000007",
+          "file": "20261128000007_phase5_3_3_notification_rls.sql",
+          "sha256": "7565449cf502e59ac481e46fc0adcf4599bbe9ec6457ff90e43023768f5c8281"
+        },
+        {
+          "version": "20261128000008",
+          "file": "20261128000008_phase5_4_profile_provisioning.sql",
+          "sha256": "add2906e82b0131ed3fe4c5ede714b5ccc6e1bb1b023029c5f994fa5a68ac7c9"
+        },
+        {
+          "version": "20261128000009",
+          "file": "20261128000009_phase5_4_before_user_created_hook.sql",
+          "sha256": "2df52e7e166d3717b782b9b0410175a7559fafc52a3244057d7172e241a26ed8"
+        },
+        {
+          "version": "20261128000010",
+          "file": "20261128000010_phase5_5_1_invite_rpcs.sql",
+          "sha256": "8e51ca8b469dbd6df8b0a09563fd1daebe8d15e01bd6dac56bc95c523104c5f7"
+        },
+        {
+          "version": "20261201000001",
+          "file": "20261201000001_phase5_7_rpc_remediation.sql",
+          "sha256": "5e3aa3641129cb0955847ca7a05ae20231b8f4081510638080ee29f1d2e296b1"
+        },
+        {
+          "version": "20261203000001",
+          "file": "20261203000001_phase5_10b_notification_status_sync.sql",
+          "sha256": "d9f2b52c71a6321d345c3ea33f662a52f4f7f2948727519bc01c03f40183d469"
+        }
+      ]
+    },
+    {
+      "name": "migration",
+      "at": "2026-12-03T14:43:47.832Z",
+      "value": {
+        "version": "20261128000001",
+        "sha256": "5f010e0d650ea4c1e9c73e8a5c485d7551dacb54b292c4a35600030f4baa6b56",
+        "status": "ALREADY_COMMITTED"
+      }
+    },
+    {
+      "name": "migration",
+      "at": "2026-12-03T14:43:49.113Z",
+      "value": {
+        "version": "20261128000002",
+        "sha256": "4a3fdc8babde35f2102f4550906cda6f6328270625cbe225e1e0676a0083728e",
+        "status": "ALREADY_COMMITTED"
+      }
+    },
+    {
+      "name": "migration",
+      "at": "2026-12-03T14:43:50.451Z",
+      "value": {
+        "version": "20261128000003",
+        "sha256": "39d4d3615fc3e78fb6ab328fab4694194a274727d38529fc0df33a3a498af6f2",
+        "status": "ALREADY_COMMITTED"
+      }
+    },
+    {
+      "name": "migration",
+      "at": "2026-12-03T14:43:51.805Z",
+      "value": {
+        "version": "20261128000004",
+        "sha256": "5a2787e8a7743e9341a6bcdd8274f21f9cdc4eb9a2742f40b2945c3422fcba1c",
+        "status": "ALREADY_COMMITTED"
+      }
+    },
+    {
+      "name": "migration",
+      "at": "2026-12-03T14:43:53.038Z",
+      "value": {
+        "version": "20261128000005",
+        "sha256": "ea9efaf5d09c87ba337b20b791ec2935fef9a3b0ca55238a02d54e7a5135c117",
+        "status": "ALREADY_COMMITTED"
+      }
+    },
+    {
+      "name": "migration",
+      "at": "2026-12-03T14:43:54.302Z",
+      "value": {
+        "version": "20261128000006",
+        "sha256": "86f89dca443a9d6c3421f9f0b8b1fc67d62ede154f0aa97d789cb0f2c9203da8",
+        "status": "ALREADY_COMMITTED"
+      }
+    },
+    {
+      "name": "migration",
+      "at": "2026-12-03T14:43:55.642Z",
+      "value": {
+        "version": "20261128000007",
+        "sha256": "7565449cf502e59ac481e46fc0adcf4599bbe9ec6457ff90e43023768f5c8281",
+        "status": "ALREADY_COMMITTED"
+      }
+    },
+    {
+      "name": "migration",
+      "at": "2026-12-03T14:43:56.889Z",
+      "value": {
+        "version": "20261128000008",
+        "sha256": "add2906e82b0131ed3fe4c5ede714b5ccc6e1bb1b023029c5f994fa5a68ac7c9",
+        "status": "ALREADY_COMMITTED"
+      }
+    },
+    {
+      "name": "migration",
+      "at": "2026-12-03T14:43:58.258Z",
+      "value": {
+        "version": "20261128000009",
+        "sha256": "2df52e7e166d3717b782b9b0410175a7559fafc52a3244057d7172e241a26ed8",
+        "status": "ALREADY_COMMITTED"
+      }
+    },
+    {
+      "name": "migration",
+      "at": "2026-12-03T14:43:59.621Z",
+      "value": {
+        "version": "20261128000010",
+        "sha256": "8e51ca8b469dbd6df8b0a09563fd1daebe8d15e01bd6dac56bc95c523104c5f7",
+        "status": "ALREADY_COMMITTED"
+      }
+    },
+    {
+      "name": "migration",
+      "at": "2026-12-03T14:44:00.856Z",
+      "value": {
+        "version": "20261201000001",
+        "sha256": "5e3aa3641129cb0955847ca7a05ae20231b8f4081510638080ee29f1d2e296b1",
+        "status": "ALREADY_COMMITTED"
+      }
+    },
+    {
+      "name": "migration",
+      "at": "2026-12-03T14:44:04.037Z",
+      "value": {
+        "version": "20261203000001",
+        "sha256": "d9f2b52c71a6321d345c3ea33f662a52f4f7f2948727519bc01c03f40183d469",
+        "status": "COMMITTED"
+      }
+    },
+    {
+      "name": "final_definitions",
+      "at": "2026-12-03T14:44:14.336Z",
+      "value": {
+        "acquire_group_lock": "5797124872bcd67fa9671da08ee32c0b99e3f64126a800163d715e4b3f633ada",
+        "claim_idempotency": "f0564c7ae69f33cddd97803949f8ef4293f4526ce27daed64e8419680149d4af",
+        "report_payment": "957920cc61150015b1d750e836673889e3e0ab6922d7d52a635436a42540a580",
+        "confirm_payment": "620491eb7547f4b81cfaffb3bf4eaf1ff625637897edf1b3de171387f0287a62",
+        "reject_payment": "5f8c07b858e4760775933d41a35c78456751897a19b5d2c179d8dc2a0bc73148",
+        "cancel_ride": "8b7be81148f8c2a05d89fe72428ac4f913b00d94a3292e1e7adedebb20ad65c5",
+        "report_refund": "b46a9840c653640368356c718f212e39d4325a856c7c7cfb8cb653384fbeae04",
+        "confirm_refund": "0340e9670004fe29e30ad47ef07610b21481a73aaf23e7a98c6a3b0e15a68b1c"
+      }
+    },
+    {
+      "name": "protections",
+      "at": "2026-12-03T14:44:15.557Z",
+      "value": {
+        "ledger_update_or_delete_trigger": true,
+        "ledger_truncate_trigger": true,
+        "notification_recipient_policy": true,
+        "rls_enabled_table_count": 12,
+        "security_definer_rpcs": [
+          "rpc_cancel_ride",
+          "rpc_confirm_payment",
+          "rpc_confirm_refund",
+          "rpc_reject_payment",
+          "rpc_reject_refund",
+          "rpc_report_payment",
+          "rpc_report_refund"
+        ],
+        "anon_exec_blocked": true,
+        "authenticated_exec_granted": true,
+        "migration_count": 12
+      }
+    },
+    {
+      "name": "cleanup",
+      "at": "2026-12-03T14:52:58.263Z",
+      "value": {
+        "barrierTriggersRemoved": true
+      }
+    }
+  ],
+  "scenarios": {
+    "A": {
+      "name": "A",
+      "at": "2026-12-03T14:45:10.888Z",
+      "status": "PASS",
+      "ids": {
+        "payerUser": "b0ed4d1d-57b5-4a0b-82c8-3282e4c258de",
+        "recipientUser": "be98c0ea-1625-4555-9da1-0b5eb0dc228e",
+        "outsiderUser": "69bab418-f492-415a-9a92-bea364493c6f",
+        "group": "ffd3fea9-5f59-46ca-a9af-43557131af16",
+        "payerMember": "ec8ee7d7-bf71-4661-8c3f-59a5993bb4f7",
+        "recipientMember": "053dffca-9d23-4af0-b06e-0131dd00744a",
+        "outsiderMember": "bbc6712e-cd14-4a14-a06e-5a821a9447ac",
+        "ride": "90c1416a-eecb-44f2-84fe-a3471ad448de"
+      },
+      "workers": {
+        "w1": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-A-W1",
+          "pid": 240909,
+          "exitCode": 0,
+          "sqlState": null,
+          "error": null,
+          "stdout": "{\"status\":\"PENDING\",\"group_id\":\"ffd3fea9-5f59-46ca-a9af-43557131af16\",\"amount_paise\":6000,\"settlement_id\":\"93cc65d4-934d-4058-9603-e266badd1202\"}",
+          "stderr": "",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "w2": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-A-W2",
+          "pid": 241576,
+          "exitCode": 0,
+          "sqlState": null,
+          "error": null,
+          "stdout": "{\"status\":\"PENDING\",\"group_id\":\"ffd3fea9-5f59-46ca-a9af-43557131af16\",\"amount_paise\":6000,\"settlement_id\":\"93cc65d4-934d-4058-9603-e266badd1202\"}",
+          "stderr": "",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "holder": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-A-HOLDER",
+          "pid": 240900,
+          "exitCode": 0,
+          "sqlState": null,
+          "error": null,
+          "stdout": "",
+          "stderr": "",
+          "timedOut": false,
+          "uncertain": false
+        }
+      },
+      "lockEvidence": {
+        "w2Activity": "241576|Lock|transactionid|{240909}",
+        "w1ClaimLock": {
+          "valid": true,
+          "inFlight": {
+            "w1": {
+              "pid": 240909,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-A-W1",
+              "state": "active",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "backend_xid": "2241",
+              "blockers": [
+                240900
+              ]
+            },
+            "w1_xact_lock": [
+              {
+                "pid": 240909,
+                "locktype": "transactionid",
+                "transactionid": "2241",
+                "mode": "ExclusiveLock",
+                "granted": true
+              }
+            ],
+            "w1_claim_table_lock": [
+              {
+                "pid": 240909,
+                "locktype": "relation",
+                "mode": "RowExclusiveLock",
+                "granted": true
+              },
+              {
+                "pid": 240909,
+                "locktype": "relation",
+                "mode": "RowShareLock",
+                "granted": true
+              }
+            ],
+            "w1_settlements_lock": null,
+            "w2": null,
+            "w2_claim_table_lock": null,
+            "w2_waiting_xact_lock": null,
+            "w2_advisory_lock": null
+          },
+          "lock": {
+            "valid": true,
+            "holder": {
+              "pid": 240900,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-A-HOLDER",
+              "wait_event_type": "Timeout",
+              "wait_event": "PgSleep",
+              "blockers": [],
+              "mode": "ExclusiveLock",
+              "granted": true,
+              "locktype": "advisory",
+              "classid": "2583706584",
+              "objid": "977711500",
+              "objsubid": 1
+            },
+            "waiter": {
+              "pid": 240909,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-A-W1",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                240900
+              ],
+              "mode": "ExclusiveLock",
+              "granted": false,
+              "locktype": "advisory",
+              "classid": "2583706584",
+              "objid": "977711500",
+              "objsubid": 1
+            }
+          }
+        },
+        "idempotencyEvidence": {
+          "inFlight": {
+            "w1": {
+              "pid": 240909,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-A-W1",
+              "state": "active",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "backend_xid": "2241",
+              "blockers": [
+                240900
+              ]
+            },
+            "w1_xact_lock": [
+              {
+                "pid": 240909,
+                "locktype": "transactionid",
+                "transactionid": "2241",
+                "mode": "ExclusiveLock",
+                "granted": true
+              }
+            ],
+            "w1_claim_table_lock": [
+              {
+                "pid": 240909,
+                "locktype": "relation",
+                "mode": "RowExclusiveLock",
+                "granted": true
+              },
+              {
+                "pid": 240909,
+                "locktype": "relation",
+                "mode": "RowShareLock",
+                "granted": true
+              }
+            ],
+            "w1_settlements_lock": null,
+            "w2": {
+              "pid": 241576,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-A-W2",
+              "state": "active",
+              "wait_event_type": "Lock",
+              "wait_event": "transactionid",
+              "blockers": [
+                240909
+              ]
+            },
+            "w2_claim_table_lock": [
+              {
+                "pid": 241576,
+                "locktype": "relation",
+                "mode": "RowExclusiveLock",
+                "granted": true
+              }
+            ],
+            "w2_waiting_xact_lock": [
+              {
+                "pid": 241576,
+                "locktype": "transactionid",
+                "transactionid": "2241",
+                "mode": "ShareLock",
+                "granted": false
+              }
+            ],
+            "w2_advisory_lock": null
+          },
+          "claim": {
+            "id": "ec9fabe2-f78e-4a50-a4f1-eaeda7d24a06",
+            "user_id": "b0ed4d1d-57b5-4a0b-82c8-3282e4c258de",
+            "operation_name": "rpc_report_payment",
+            "key": "p57-A-45aa7191e99ba9e6dc8159a782e2328e",
+            "status": "COMMITTED",
+            "result_ref": "93cc65d4-934d-4058-9603-e266badd1202",
+            "result_status": "PENDING",
+            "result_payload": {
+              "status": "PENDING",
+              "group_id": "ffd3fea9-5f59-46ca-a9af-43557131af16",
+              "amount_paise": 6000,
+              "settlement_id": "93cc65d4-934d-4058-9603-e266badd1202"
+            }
+          },
+          "replaySettlementId": "93cc65d4-934d-4058-9603-e266badd1202"
+        },
+        "exactLocks": [
+          {
+            "pid": 240900,
+            "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-A-HOLDER",
+            "wait_event_type": "Timeout",
+            "wait_event": "PgSleep",
+            "blockers": [],
+            "locktype": "advisory",
+            "mode": "ExclusiveLock",
+            "granted": true,
+            "classid": "2583706584",
+            "objid": "977711500",
+            "objsubid": 1
+          },
+          {
+            "pid": 240909,
+            "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-A-W1",
+            "wait_event_type": "Lock",
+            "wait_event": "advisory",
+            "blockers": [
+              240900
+            ],
+            "locktype": "advisory",
+            "mode": "ExclusiveLock",
+            "granted": false,
+            "classid": "2583706584",
+            "objid": "977711500",
+            "objsubid": 1
+          }
+        ]
+      }
+    },
+    "B": {
+      "name": "B",
+      "at": "2026-12-03T14:46:05.720Z",
+      "status": "PASS",
+      "confirm-first": {
+        "ids": {
+          "payerUser": "8beb03b4-fd2b-44fa-81ce-da25ab89a401",
+          "recipientUser": "ae99b956-0920-4f7e-88b2-04adcdd74759",
+          "outsiderUser": "b5e4e929-e98f-46b1-893b-067bdaf394fa",
+          "group": "4aad028b-2809-49b2-82de-f112d4cc3802",
+          "payerMember": "5c839f95-2b57-44ed-a450-c5ff621ad9e4",
+          "recipientMember": "c31a407a-a6ef-4f8f-99de-e0daf2de8a9a",
+          "outsiderMember": "441b5687-1be4-46f5-8a40-83de342751e6",
+          "ride": "7c52ef9f-d380-41b7-bb38-9ee62d4e518c"
+        },
+        "settlementId": "49c8ec68-48ad-4026-9597-86318e100cbf",
+        "confirmResult": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-B-confirm-first-confirm",
+          "pid": 241576,
+          "exitCode": 0,
+          "sqlState": null,
+          "error": null,
+          "stdout": "{\"status\":\"CONFIRMED\",\"group_id\":\"4aad028b-2809-49b2-82de-f112d4cc3802\",\"amount_paise\":10000,\"settlement_id\":\"49c8ec68-48ad-4026-9597-86318e100cbf\"}",
+          "stderr": "",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "cancelResult": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-B-confirm-first-cancel",
+          "pid": 240909,
+          "exitCode": 0,
+          "sqlState": null,
+          "error": null,
+          "stdout": "{\"status\":\"CANCELLED\",\"ride_id\":\"7c52ef9f-d380-41b7-bb38-9ee62d4e518c\",\"group_id\":\"4aad028b-2809-49b2-82de-f112d4cc3802\",\"rejected_pending_settlements\":0}",
+          "stderr": "",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "lockEvidence": {
+          "loserActivity": "240909|Lock|advisory|{241576}",
+          "exactLocks": {
+            "valid": true,
+            "holder": {
+              "pid": 241576,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-B-confirm-first-confirm",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                241600
+              ],
+              "mode": "ExclusiveLock",
+              "granted": true,
+              "locktype": "advisory",
+              "classid": "4120108532",
+              "objid": "3995812793",
+              "objsubid": 1
+            },
+            "waiter": {
+              "pid": 240909,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-B-confirm-first-cancel",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                241576
+              ],
+              "mode": "ExclusiveLock",
+              "granted": false,
+              "locktype": "advisory",
+              "classid": "4120108532",
+              "objid": "3995812793",
+              "objsubid": 1
+            }
+          }
+        },
+        "state": {
+          "ride": {
+            "id": "7c52ef9f-d380-41b7-bb38-9ee62d4e518c",
+            "group_id": "4aad028b-2809-49b2-82de-f112d4cc3802",
+            "created_by_member_id": "c31a407a-a6ef-4f8f-99de-e0daf2de8a9a",
+            "paid_by_member_id": "c31a407a-a6ef-4f8f-99de-e0daf2de8a9a",
+            "paid_by_name_snapshot": "P57 Recipient",
+            "description": "P57-B-confirm-first-45aa7191e99ba9e6dc8159a782e2328e",
+            "ride_at": "2026-12-03T14:45:11.953163+00:00",
+            "total_paise": 10000,
+            "split_type": "custom",
+            "status": "CANCELLED",
+            "cancelled_at": "2026-12-03T14:45:29.228686+00:00",
+            "cancelled_by_member_id": "c31a407a-a6ef-4f8f-99de-e0daf2de8a9a",
+            "idempotency_key": "ride:7c52ef9f-d380-41b7-bb38-9ee62d4e518c",
+            "created_at": "2026-12-03T14:45:11.953163+00:00"
+          },
+          "settlement": {
+            "id": "49c8ec68-48ad-4026-9597-86318e100cbf",
+            "group_id": "4aad028b-2809-49b2-82de-f112d4cc3802",
+            "payer_member_id": "5c839f95-2b57-44ed-a450-c5ff621ad9e4",
+            "payer_name_snapshot": "P57 Payer",
+            "recipient_member_id": "c31a407a-a6ef-4f8f-99de-e0daf2de8a9a",
+            "recipient_name_snapshot": "P57 Recipient",
+            "reported_by_member_id": "5c839f95-2b57-44ed-a450-c5ff621ad9e4",
+            "amount_paise": 10000,
+            "status": "CONFIRMED",
+            "payment_method": "CASH",
+            "note": "P57 report",
+            "request_idempotency_key": "claim:700e54fb-c8f0-4010-9948-65463d58e46b",
+            "confirmation_idempotency_key": "claim:a02f47cd-2cee-406f-8775-40ac972da4f2",
+            "created_at": "2026-12-03T14:45:13.767418+00:00",
+            "resolved_at": "2026-12-03T14:45:25.366956+00:00"
+          },
+          "allocations": [
+            {
+              "id": "e8054e5c-95f7-4c6b-9b2a-3b15e351ffde",
+              "settlement_id": "49c8ec68-48ad-4026-9597-86318e100cbf",
+              "group_id": "4aad028b-2809-49b2-82de-f112d4cc3802",
+              "ride_id": "7c52ef9f-d380-41b7-bb38-9ee62d4e518c",
+              "debtor_member_id": "5c839f95-2b57-44ed-a450-c5ff621ad9e4",
+              "creditor_member_id": "c31a407a-a6ef-4f8f-99de-e0daf2de8a9a",
+              "amount_paise": 10000,
+              "allocation_state": "CONFIRMED",
+              "created_at": "2026-12-03T14:45:13.767418+00:00",
+              "updated_at": "2026-12-03T14:45:25.366956+00:00"
+            }
+          ],
+          "ledger": [
+            {
+              "id": "7dacf47f-756d-4cc8-a408-1cde54540400",
+              "event_id": "ride_charge:7c52ef9f-d380-41b7-bb38-9ee62d4e518c",
+              "group_id": "4aad028b-2809-49b2-82de-f112d4cc3802",
+              "type": "RIDE_CHARGE",
+              "from_member_id": "5c839f95-2b57-44ed-a450-c5ff621ad9e4",
+              "from_member_name_snapshot": "P57 Payer",
+              "to_member_id": "c31a407a-a6ef-4f8f-99de-e0daf2de8a9a",
+              "to_member_name_snapshot": "P57 Recipient",
+              "amount_paise": 10000,
+              "ride_id": "7c52ef9f-d380-41b7-bb38-9ee62d4e518c",
+              "settlement_id": null,
+              "refund_id": null,
+              "idempotency_key": "ride_charge:7c52ef9f-d380-41b7-bb38-9ee62d4e518c:5c839f95-2b57-44ed-a450-c5ff621ad9e4",
+              "created_at": "2026-12-03T14:45:11.953163+00:00"
+            },
+            {
+              "id": "07cf9d92-559c-404f-a01a-a7f181236d49",
+              "event_id": "settlement_confirmed:49c8ec68-48ad-4026-9597-86318e100cbf",
+              "group_id": "4aad028b-2809-49b2-82de-f112d4cc3802",
+              "type": "SETTLEMENT_CONFIRMED",
+              "from_member_id": "5c839f95-2b57-44ed-a450-c5ff621ad9e4",
+              "from_member_name_snapshot": "P57 Payer",
+              "to_member_id": "c31a407a-a6ef-4f8f-99de-e0daf2de8a9a",
+              "to_member_name_snapshot": "P57 Recipient",
+              "amount_paise": 10000,
+              "ride_id": null,
+              "settlement_id": "49c8ec68-48ad-4026-9597-86318e100cbf",
+              "refund_id": null,
+              "idempotency_key": "settlement_confirmed:49c8ec68-48ad-4026-9597-86318e100cbf",
+              "created_at": "2026-12-03T14:45:25.366956+00:00"
+            },
+            {
+              "id": "a22a4a71-8bdd-404a-82af-3f64fde723a2",
+              "event_id": "ride_reversal:7c52ef9f-d380-41b7-bb38-9ee62d4e518c",
+              "group_id": "4aad028b-2809-49b2-82de-f112d4cc3802",
+              "type": "RIDE_REVERSAL",
+              "from_member_id": "c31a407a-a6ef-4f8f-99de-e0daf2de8a9a",
+              "from_member_name_snapshot": "P57 Recipient",
+              "to_member_id": "5c839f95-2b57-44ed-a450-c5ff621ad9e4",
+              "to_member_name_snapshot": "P57 Payer",
+              "amount_paise": 10000,
+              "ride_id": "7c52ef9f-d380-41b7-bb38-9ee62d4e518c",
+              "settlement_id": null,
+              "refund_id": null,
+              "idempotency_key": "ride_reversal:7c52ef9f-d380-41b7-bb38-9ee62d4e518c:5c839f95-2b57-44ed-a450-c5ff621ad9e4",
+              "created_at": "2026-12-03T14:45:29.228686+00:00"
+            }
+          ],
+          "notifications": [
+            {
+              "id": "7c1c030e-499a-49c4-85d6-817991fceced",
+              "group_id": "4aad028b-2809-49b2-82de-f112d4cc3802",
+              "recipient_user_id": "8beb03b4-fd2b-44fa-81ce-da25ab89a401",
+              "notification_type": "PAYMENT_CONFIRMED",
+              "settlement_id": "49c8ec68-48ad-4026-9597-86318e100cbf",
+              "refund_id": null,
+              "initiator_member_id": "5c839f95-2b57-44ed-a450-c5ff621ad9e4",
+              "initiator_name_snapshot": "P57 Payer",
+              "counterparty_member_id": "c31a407a-a6ef-4f8f-99de-e0daf2de8a9a",
+              "counterparty_name_snapshot": "P57 Recipient",
+              "amount_paise": 10000,
+              "payment_method": "CASH",
+              "note": "P57 report",
+              "status": "CONFIRMED",
+              "is_read": false,
+              "read_at": null,
+              "created_at": "2026-12-03T14:45:25.366956+00:00",
+              "resolved_at": "2026-12-03T14:45:25.366956+00:00",
+              "notification_recipient_member_id": "5c839f95-2b57-44ed-a450-c5ff621ad9e4"
+            },
+            {
+              "id": "83ec757e-d2fb-4493-ac64-5fc7e6209adf",
+              "group_id": "4aad028b-2809-49b2-82de-f112d4cc3802",
+              "recipient_user_id": "ae99b956-0920-4f7e-88b2-04adcdd74759",
+              "notification_type": "PAYMENT_CONFIRMATION_REQUESTED",
+              "settlement_id": "49c8ec68-48ad-4026-9597-86318e100cbf",
+              "refund_id": null,
+              "initiator_member_id": "5c839f95-2b57-44ed-a450-c5ff621ad9e4",
+              "initiator_name_snapshot": "P57 Payer",
+              "counterparty_member_id": "c31a407a-a6ef-4f8f-99de-e0daf2de8a9a",
+              "counterparty_name_snapshot": "P57 Recipient",
+              "amount_paise": 10000,
+              "payment_method": "CASH",
+              "note": "P57 report",
+              "status": "CONFIRMED",
+              "is_read": false,
+              "read_at": null,
+              "created_at": "2026-12-03T14:45:13.767418+00:00",
+              "resolved_at": "2026-12-03T14:45:25.366956+00:00",
+              "notification_recipient_member_id": "c31a407a-a6ef-4f8f-99de-e0daf2de8a9a"
+            }
+          ]
+        }
+      },
+      "cancel-first": {
+        "ids": {
+          "payerUser": "029893ee-920c-4ce9-b6ee-e5afa355a389",
+          "recipientUser": "ca167dfd-66cd-4e05-a119-54f38d7f109a",
+          "outsiderUser": "7e58b8aa-46dd-40d7-805e-231dd2a99113",
+          "group": "2f6c094e-42d9-4a5c-b2d5-bb4933ec31f1",
+          "payerMember": "0d65c661-5fb3-4c99-a8f0-de76774b8227",
+          "recipientMember": "dbf63d58-b2a6-4c2b-9365-353295d8ea54",
+          "outsiderMember": "563087cb-18c4-4473-a4c2-d6699918ead8",
+          "ride": "f6a7c021-e56c-4026-8825-8463c47e03bd"
+        },
+        "settlementId": "99f6cf99-e894-4032-b868-dbf192da9218",
+        "confirmResult": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-B-cancel-first-confirm",
+          "pid": 240900,
+          "exitCode": 1,
+          "sqlState": "P0409",
+          "error": "SETTLEMENT_NOT_PENDING",
+          "stdout": "",
+          "stderr": "ERROR: P0409: SETTLEMENT_NOT_PENDING\nCONTEXT: PL/pgSQL function rpc_confirm_payment(uuid,text) line 107 at RAISE",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "cancelResult": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-B-cancel-first-cancel",
+          "pid": 240909,
+          "exitCode": 0,
+          "sqlState": null,
+          "error": null,
+          "stdout": "{\"status\":\"CANCELLED\",\"ride_id\":\"f6a7c021-e56c-4026-8825-8463c47e03bd\",\"group_id\":\"2f6c094e-42d9-4a5c-b2d5-bb4933ec31f1\",\"rejected_pending_settlements\":1}",
+          "stderr": "",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "lockEvidence": {
+          "loserActivity": "240900|Lock|advisory|{240909}",
+          "exactLocks": {
+            "valid": true,
+            "holder": {
+              "pid": 240909,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-B-cancel-first-cancel",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                241576
+              ],
+              "mode": "ExclusiveLock",
+              "granted": true,
+              "locktype": "advisory",
+              "classid": "546199135",
+              "objid": "2121927584",
+              "objsubid": 1
+            },
+            "waiter": {
+              "pid": 240900,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-B-cancel-first-confirm",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                240909
+              ],
+              "mode": "ExclusiveLock",
+              "granted": false,
+              "locktype": "advisory",
+              "classid": "546199135",
+              "objid": "2121927584",
+              "objsubid": 1
+            }
+          }
+        },
+        "state": {
+          "ride": {
+            "id": "f6a7c021-e56c-4026-8825-8463c47e03bd",
+            "group_id": "2f6c094e-42d9-4a5c-b2d5-bb4933ec31f1",
+            "created_by_member_id": "dbf63d58-b2a6-4c2b-9365-353295d8ea54",
+            "paid_by_member_id": "dbf63d58-b2a6-4c2b-9365-353295d8ea54",
+            "paid_by_name_snapshot": "P57 Recipient",
+            "description": "P57-B-cancel-first-45aa7191e99ba9e6dc8159a782e2328e",
+            "ride_at": "2026-12-03T14:45:39.250502+00:00",
+            "total_paise": 10000,
+            "split_type": "custom",
+            "status": "CANCELLED",
+            "cancelled_at": "2026-12-03T14:45:53.263876+00:00",
+            "cancelled_by_member_id": "dbf63d58-b2a6-4c2b-9365-353295d8ea54",
+            "idempotency_key": "ride:f6a7c021-e56c-4026-8825-8463c47e03bd",
+            "created_at": "2026-12-03T14:45:39.250502+00:00"
+          },
+          "settlement": {
+            "id": "99f6cf99-e894-4032-b868-dbf192da9218",
+            "group_id": "2f6c094e-42d9-4a5c-b2d5-bb4933ec31f1",
+            "payer_member_id": "0d65c661-5fb3-4c99-a8f0-de76774b8227",
+            "payer_name_snapshot": "P57 Payer",
+            "recipient_member_id": "dbf63d58-b2a6-4c2b-9365-353295d8ea54",
+            "recipient_name_snapshot": "P57 Recipient",
+            "reported_by_member_id": "0d65c661-5fb3-4c99-a8f0-de76774b8227",
+            "amount_paise": 10000,
+            "status": "REJECTED",
+            "payment_method": "CASH",
+            "note": "P57 report",
+            "request_idempotency_key": "claim:b870e1ca-17d2-4043-8af4-0100a6e885f6",
+            "confirmation_idempotency_key": "void:e341897b-2154-4668-b25f-3b8a9d83b5e7:99f6cf99-e894-4032-b868-dbf192da9218",
+            "created_at": "2026-12-03T14:45:40.932533+00:00",
+            "resolved_at": "2026-12-03T14:45:53.263876+00:00"
+          },
+          "allocations": [
+            {
+              "id": "5a8a3b79-0acc-4f61-af95-2db3b2e9bc4c",
+              "settlement_id": "99f6cf99-e894-4032-b868-dbf192da9218",
+              "group_id": "2f6c094e-42d9-4a5c-b2d5-bb4933ec31f1",
+              "ride_id": "f6a7c021-e56c-4026-8825-8463c47e03bd",
+              "debtor_member_id": "0d65c661-5fb3-4c99-a8f0-de76774b8227",
+              "creditor_member_id": "dbf63d58-b2a6-4c2b-9365-353295d8ea54",
+              "amount_paise": 10000,
+              "allocation_state": "RELEASED",
+              "created_at": "2026-12-03T14:45:40.932533+00:00",
+              "updated_at": "2026-12-03T14:45:53.263876+00:00"
+            }
+          ],
+          "ledger": [
+            {
+              "id": "5058527b-2f73-4b43-a878-fad29de13e05",
+              "event_id": "ride_charge:f6a7c021-e56c-4026-8825-8463c47e03bd",
+              "group_id": "2f6c094e-42d9-4a5c-b2d5-bb4933ec31f1",
+              "type": "RIDE_CHARGE",
+              "from_member_id": "0d65c661-5fb3-4c99-a8f0-de76774b8227",
+              "from_member_name_snapshot": "P57 Payer",
+              "to_member_id": "dbf63d58-b2a6-4c2b-9365-353295d8ea54",
+              "to_member_name_snapshot": "P57 Recipient",
+              "amount_paise": 10000,
+              "ride_id": "f6a7c021-e56c-4026-8825-8463c47e03bd",
+              "settlement_id": null,
+              "refund_id": null,
+              "idempotency_key": "ride_charge:f6a7c021-e56c-4026-8825-8463c47e03bd:0d65c661-5fb3-4c99-a8f0-de76774b8227",
+              "created_at": "2026-12-03T14:45:39.250502+00:00"
+            },
+            {
+              "id": "a3d7d665-41a4-440c-87c9-95ee899bbb81",
+              "event_id": "ride_reversal:f6a7c021-e56c-4026-8825-8463c47e03bd",
+              "group_id": "2f6c094e-42d9-4a5c-b2d5-bb4933ec31f1",
+              "type": "RIDE_REVERSAL",
+              "from_member_id": "dbf63d58-b2a6-4c2b-9365-353295d8ea54",
+              "from_member_name_snapshot": "P57 Recipient",
+              "to_member_id": "0d65c661-5fb3-4c99-a8f0-de76774b8227",
+              "to_member_name_snapshot": "P57 Payer",
+              "amount_paise": 10000,
+              "ride_id": "f6a7c021-e56c-4026-8825-8463c47e03bd",
+              "settlement_id": null,
+              "refund_id": null,
+              "idempotency_key": "ride_reversal:f6a7c021-e56c-4026-8825-8463c47e03bd:0d65c661-5fb3-4c99-a8f0-de76774b8227",
+              "created_at": "2026-12-03T14:45:53.263876+00:00"
+            }
+          ],
+          "notifications": [
+            {
+              "id": "a35e28af-0210-461f-9be4-67151a88109b",
+              "group_id": "2f6c094e-42d9-4a5c-b2d5-bb4933ec31f1",
+              "recipient_user_id": "029893ee-920c-4ce9-b6ee-e5afa355a389",
+              "notification_type": "PAYMENT_REJECTED",
+              "settlement_id": "99f6cf99-e894-4032-b868-dbf192da9218",
+              "refund_id": null,
+              "initiator_member_id": "0d65c661-5fb3-4c99-a8f0-de76774b8227",
+              "initiator_name_snapshot": "P57 Payer",
+              "counterparty_member_id": "dbf63d58-b2a6-4c2b-9365-353295d8ea54",
+              "counterparty_name_snapshot": "P57 Recipient",
+              "amount_paise": 10000,
+              "payment_method": "CASH",
+              "note": "Automatically voided because ride \"P57-B-cancel-first-45aa7191e99ba9e6dc8159a782e2328e\" was cancelled. Please submit a new payment for any remaining valid rides.",
+              "status": "REJECTED",
+              "is_read": false,
+              "read_at": null,
+              "created_at": "2026-12-03T14:45:53.263876+00:00",
+              "resolved_at": "2026-12-03T14:45:53.263876+00:00",
+              "notification_recipient_member_id": "0d65c661-5fb3-4c99-a8f0-de76774b8227"
+            },
+            {
+              "id": "2c2a0589-a335-4d14-8d6e-16a577e09bd6",
+              "group_id": "2f6c094e-42d9-4a5c-b2d5-bb4933ec31f1",
+              "recipient_user_id": "ca167dfd-66cd-4e05-a119-54f38d7f109a",
+              "notification_type": "PAYMENT_CONFIRMATION_REQUESTED",
+              "settlement_id": "99f6cf99-e894-4032-b868-dbf192da9218",
+              "refund_id": null,
+              "initiator_member_id": "0d65c661-5fb3-4c99-a8f0-de76774b8227",
+              "initiator_name_snapshot": "P57 Payer",
+              "counterparty_member_id": "dbf63d58-b2a6-4c2b-9365-353295d8ea54",
+              "counterparty_name_snapshot": "P57 Recipient",
+              "amount_paise": 10000,
+              "payment_method": "CASH",
+              "note": "P57 report",
+              "status": "REJECTED",
+              "is_read": false,
+              "read_at": null,
+              "created_at": "2026-12-03T14:45:40.932533+00:00",
+              "resolved_at": "2026-12-03T14:45:53.263876+00:00",
+              "notification_recipient_member_id": "dbf63d58-b2a6-4c2b-9365-353295d8ea54"
+            }
+          ]
+        }
+      },
+      "lockEvidence": {
+        "confirm-first": {
+          "loserActivity": "240909|Lock|advisory|{241576}",
+          "exactLocks": {
+            "valid": true,
+            "holder": {
+              "pid": 241576,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-B-confirm-first-confirm",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                241600
+              ],
+              "mode": "ExclusiveLock",
+              "granted": true,
+              "locktype": "advisory",
+              "classid": "4120108532",
+              "objid": "3995812793",
+              "objsubid": 1
+            },
+            "waiter": {
+              "pid": 240909,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-B-confirm-first-cancel",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                241576
+              ],
+              "mode": "ExclusiveLock",
+              "granted": false,
+              "locktype": "advisory",
+              "classid": "4120108532",
+              "objid": "3995812793",
+              "objsubid": 1
+            }
+          }
+        },
+        "cancel-first": {
+          "loserActivity": "240900|Lock|advisory|{240909}",
+          "exactLocks": {
+            "valid": true,
+            "holder": {
+              "pid": 240909,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-B-cancel-first-cancel",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                241576
+              ],
+              "mode": "ExclusiveLock",
+              "granted": true,
+              "locktype": "advisory",
+              "classid": "546199135",
+              "objid": "2121927584",
+              "objsubid": 1
+            },
+            "waiter": {
+              "pid": 240900,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-B-cancel-first-confirm",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                240909
+              ],
+              "mode": "ExclusiveLock",
+              "granted": false,
+              "locktype": "advisory",
+              "classid": "546199135",
+              "objid": "2121927584",
+              "objsubid": 1
+            }
+          }
+        }
+      }
+    },
+    "C": {
+      "name": "C",
+      "at": "2026-12-03T14:46:26.089Z",
+      "status": "PASS",
+      "ids": {
+        "payerUser": "417feb0f-1a43-4329-aed9-57b3cf2ca307",
+        "recipientUser": "fdc472e2-7702-4e0d-a49a-1fdc33250e8d",
+        "outsiderUser": "7cd5ae22-fc7d-4332-9042-e47689059a9c",
+        "group": "60fbe425-3898-4e80-91ac-958c8873e936",
+        "payerMember": "18f30fc8-88b5-46bf-b505-02a5f0191e55",
+        "recipientMember": "ad5fd0ed-5377-406d-847e-592bc9947b63",
+        "outsiderMember": "caa529e1-4411-4ac5-97f7-f36eb7be74ce",
+        "ride": "6e050b54-09fe-41e0-b06e-0514bedc764d"
+      },
+      "workers": [
+        {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-C-W1",
+          "pid": 240909,
+          "exitCode": 0,
+          "sqlState": null,
+          "error": null,
+          "stdout": "{\"status\":\"PENDING\",\"group_id\":\"60fbe425-3898-4e80-91ac-958c8873e936\",\"amount_paise\":6000,\"settlement_id\":\"6ef5d6a8-fb81-496d-8541-65b622728f59\"}",
+          "stderr": "",
+          "timedOut": false,
+          "uncertain": false
+        },
+        {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-C-W2",
+          "pid": 240874,
+          "exitCode": 1,
+          "sqlState": "P0409",
+          "error": "INSUFFICIENT_AVAILABLE_DEBT",
+          "stdout": "",
+          "stderr": "ERROR: P0409: INSUFFICIENT_AVAILABLE_DEBT\nCONTEXT: PL/pgSQL function rpc_report_payment(uuid,uuid,bigint,text,jsonb,text,text) line 254 at RAISE",
+          "timedOut": false,
+          "uncertain": false
+        }
+      ],
+      "lockEvidence": {
+        "w2Activity": "240874|Lock|advisory|{240909}",
+        "exactLocks": {
+          "valid": true,
+          "holder": {
+            "pid": 240909,
+            "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-C-W1",
+            "wait_event_type": "Lock",
+            "wait_event": "advisory",
+            "blockers": [
+              241600
+            ],
+            "mode": "ExclusiveLock",
+            "granted": true,
+            "locktype": "advisory",
+            "classid": "3709158933",
+            "objid": "1235929582",
+            "objsubid": 1
+          },
+          "waiter": {
+            "pid": 240874,
+            "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-C-W2",
+            "wait_event_type": "Lock",
+            "wait_event": "advisory",
+            "blockers": [
+              240909
+            ],
+            "mode": "ExclusiveLock",
+            "granted": false,
+            "locktype": "advisory",
+            "classid": "3709158933",
+            "objid": "1235929582",
+            "objsubid": 1
+          }
+        }
+      },
+      "state": {
+        "settlements": 1,
+        "reserved": 6000,
+        "notifications": 1,
+        "ledger": 1
+      }
+    },
+    "D": {
+      "name": "D",
+      "at": "2026-12-03T14:46:53.375Z",
+      "status": "PASS",
+      "ids": {
+        "payerUser": "6c36d621-ace0-4e55-8aff-5598058afdd0",
+        "recipientUser": "31551305-9a26-4cbc-83b3-19b551fded8a",
+        "outsiderUser": "fcb9bd69-fe6b-44f0-a56b-3080120fa003",
+        "group": "dee7b4ed-79c9-4def-a2de-9c41d21edff9",
+        "payerMember": "25125338-873d-4884-bc67-e372c89ce444",
+        "recipientMember": "314d53e5-a57b-4397-8f31-cd0386e1c488",
+        "outsiderMember": "c9d25e25-9815-4bbb-9ac2-35143e21029b",
+        "ride": "13fb5038-c1f6-4af3-89dd-f51b67584d6c"
+      },
+      "settlementId": "5ab6f5c7-07d0-417a-ba8b-904d1c86fc3a",
+      "workers": [
+        {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-D-W1",
+          "pid": 240874,
+          "exitCode": 0,
+          "sqlState": null,
+          "error": null,
+          "stdout": "{\"status\":\"CONFIRMED\",\"group_id\":\"dee7b4ed-79c9-4def-a2de-9c41d21edff9\",\"amount_paise\":6000,\"settlement_id\":\"5ab6f5c7-07d0-417a-ba8b-904d1c86fc3a\"}",
+          "stderr": "",
+          "timedOut": false,
+          "uncertain": false
+        },
+        {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-D-W2",
+          "pid": 240909,
+          "exitCode": 1,
+          "sqlState": "P0409",
+          "error": "SETTLEMENT_NOT_PENDING",
+          "stdout": "",
+          "stderr": "ERROR: P0409: SETTLEMENT_NOT_PENDING\nCONTEXT: PL/pgSQL function rpc_confirm_payment(uuid,text) line 107 at RAISE",
+          "timedOut": false,
+          "uncertain": false
+        }
+      ],
+      "lockEvidence": {
+        "w2Activity": "240909|Lock|advisory|{240874}",
+        "exactLocks": {
+          "valid": true,
+          "holder": {
+            "pid": 240874,
+            "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-D-W1",
+            "wait_event_type": "Lock",
+            "wait_event": "advisory",
+            "blockers": [
+              241576
+            ],
+            "mode": "ExclusiveLock",
+            "granted": true,
+            "locktype": "advisory",
+            "classid": "579303085",
+            "objid": "596096689",
+            "objsubid": 1
+          },
+          "waiter": {
+            "pid": 240909,
+            "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-D-W2",
+            "wait_event_type": "Lock",
+            "wait_event": "advisory",
+            "blockers": [
+              240874
+            ],
+            "mode": "ExclusiveLock",
+            "granted": false,
+            "locktype": "advisory",
+            "classid": "579303085",
+            "objid": "596096689",
+            "objsubid": 1
+          }
+        }
+      },
+      "state": {
+        "settlement": "CONFIRMED",
+        "allocations": 1,
+        "ledger": 1,
+        "confirmed_notifications": 1
+      }
+    },
+    "E": {
+      "name": "E",
+      "at": "2026-12-03T14:47:47.285Z",
+      "status": "PASS",
+      "confirm": {
+        "ids": {
+          "payerUser": "e558f6dd-56fd-4b6c-8c41-10828543fbae",
+          "recipientUser": "228a4907-ca8b-43bf-8483-69c816067b60",
+          "outsiderUser": "a292a00e-41e8-44bc-bbf5-24980f4e249c",
+          "group": "ca27777d-a477-4950-9148-8884d1e0ec04",
+          "payerMember": "e77e6123-5f75-4124-a63b-ea8ea95036d8",
+          "recipientMember": "a9fba4eb-4511-4617-ba96-1f9ec3463194",
+          "outsiderMember": "a20a30fd-03eb-4531-a62e-caa973fc210a",
+          "ride": "92e094d8-42ab-47d7-9209-04e158e1249b"
+        },
+        "settlementId": "c05dd518-e388-4eff-a76f-5fbf1e53d85f",
+        "confirm": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-E-confirm-confirm",
+          "pid": 241600,
+          "exitCode": 0,
+          "sqlState": null,
+          "error": null,
+          "stdout": "{\"status\":\"CONFIRMED\",\"group_id\":\"ca27777d-a477-4950-9148-8884d1e0ec04\",\"amount_paise\":6000,\"settlement_id\":\"c05dd518-e388-4eff-a76f-5fbf1e53d85f\"}",
+          "stderr": "",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "reject": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-E-confirm-reject",
+          "pid": 240900,
+          "exitCode": 1,
+          "sqlState": "P0409",
+          "error": "SETTLEMENT_NOT_PENDING",
+          "stdout": "",
+          "stderr": "ERROR: P0409: SETTLEMENT_NOT_PENDING\nCONTEXT: PL/pgSQL function rpc_reject_payment(uuid,text,text) line 109 at RAISE",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "lockEvidence": {
+          "loserActivity": "240900|Lock|advisory|{241600}",
+          "exactLocks": {
+            "valid": true,
+            "holder": {
+              "pid": 241600,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-E-confirm-confirm",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                240874
+              ],
+              "mode": "ExclusiveLock",
+              "granted": true,
+              "locktype": "advisory",
+              "classid": "2076302028",
+              "objid": "3641809084",
+              "objsubid": 1
+            },
+            "waiter": {
+              "pid": 240900,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-E-confirm-reject",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                241600
+              ],
+              "mode": "ExclusiveLock",
+              "granted": false,
+              "locktype": "advisory",
+              "classid": "2076302028",
+              "objid": "3641809084",
+              "objsubid": 1
+            }
+          }
+        },
+        "state": {
+          "settlement": "CONFIRMED",
+          "allocation": "CONFIRMED",
+          "ledger": 1,
+          "notifications": [
+            "PAYMENT_CONFIRMATION_REQUESTED",
+            "PAYMENT_CONFIRMED"
+          ]
+        }
+      },
+      "reject": {
+        "ids": {
+          "payerUser": "d4137777-ee93-455f-a2c2-a1e7dada50ff",
+          "recipientUser": "5ac7cd93-0196-407f-9476-48785a6d9584",
+          "outsiderUser": "b0cd4045-5c58-419d-b323-f8d8e8ed2e2b",
+          "group": "e535a811-67b8-47bc-a373-cc396640bc46",
+          "payerMember": "8305168e-50fd-4122-9e13-e080b1064609",
+          "recipientMember": "626325c7-fb7d-4efa-9137-29caf4950b34",
+          "outsiderMember": "5d113a38-3ce8-4052-86c6-2213a48c3d73",
+          "ride": "546f1263-8cf6-4bf4-a748-34c7fca5765f"
+        },
+        "settlementId": "fce0f129-5c70-4c69-96aa-0c1521514afc",
+        "confirm": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-E-reject-confirm",
+          "pid": 240900,
+          "exitCode": 1,
+          "sqlState": "P0409",
+          "error": "SETTLEMENT_NOT_PENDING",
+          "stdout": "",
+          "stderr": "ERROR: P0409: SETTLEMENT_NOT_PENDING\nCONTEXT: PL/pgSQL function rpc_confirm_payment(uuid,text) line 107 at RAISE",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "reject": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-E-reject-reject",
+          "pid": 241576,
+          "exitCode": 0,
+          "sqlState": null,
+          "error": null,
+          "stdout": "{\"status\":\"REJECTED\",\"group_id\":\"e535a811-67b8-47bc-a373-cc396640bc46\",\"amount_paise\":6000,\"settlement_id\":\"fce0f129-5c70-4c69-96aa-0c1521514afc\"}",
+          "stderr": "",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "lockEvidence": {
+          "loserActivity": "240900|Lock|advisory|{241576}",
+          "exactLocks": {
+            "valid": true,
+            "holder": {
+              "pid": 241576,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-E-reject-reject",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                241600
+              ],
+              "mode": "ExclusiveLock",
+              "granted": true,
+              "locktype": "advisory",
+              "classid": "767987263",
+              "objid": "1909173960",
+              "objsubid": 1
+            },
+            "waiter": {
+              "pid": 240900,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-E-reject-confirm",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                241576
+              ],
+              "mode": "ExclusiveLock",
+              "granted": false,
+              "locktype": "advisory",
+              "classid": "767987263",
+              "objid": "1909173960",
+              "objsubid": 1
+            }
+          }
+        },
+        "state": {
+          "settlement": "REJECTED",
+          "allocation": "RELEASED",
+          "ledger": 0,
+          "notifications": [
+            "PAYMENT_CONFIRMATION_REQUESTED",
+            "PAYMENT_REJECTED"
+          ]
+        }
+      },
+      "lockEvidence": {
+        "confirm": {
+          "loserActivity": "240900|Lock|advisory|{241600}",
+          "exactLocks": {
+            "valid": true,
+            "holder": {
+              "pid": 241600,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-E-confirm-confirm",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                240874
+              ],
+              "mode": "ExclusiveLock",
+              "granted": true,
+              "locktype": "advisory",
+              "classid": "2076302028",
+              "objid": "3641809084",
+              "objsubid": 1
+            },
+            "waiter": {
+              "pid": 240900,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-E-confirm-reject",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                241600
+              ],
+              "mode": "ExclusiveLock",
+              "granted": false,
+              "locktype": "advisory",
+              "classid": "2076302028",
+              "objid": "3641809084",
+              "objsubid": 1
+            }
+          }
+        },
+        "reject": {
+          "loserActivity": "240900|Lock|advisory|{241576}",
+          "exactLocks": {
+            "valid": true,
+            "holder": {
+              "pid": 241576,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-E-reject-reject",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                241600
+              ],
+              "mode": "ExclusiveLock",
+              "granted": true,
+              "locktype": "advisory",
+              "classid": "767987263",
+              "objid": "1909173960",
+              "objsubid": 1
+            },
+            "waiter": {
+              "pid": 240900,
+              "application_name": "p57-45aa7191e99ba9e6dc8159a782e2328e-E-reject-confirm",
+              "wait_event_type": "Lock",
+              "wait_event": "advisory",
+              "blockers": [
+                241576
+              ],
+              "mode": "ExclusiveLock",
+              "granted": false,
+              "locktype": "advisory",
+              "classid": "767987263",
+              "objid": "1909173960",
+              "objsubid": 1
+            }
+          }
+        }
+      }
+    },
+    "F": {
+      "name": "F",
+      "at": "2026-12-03T14:48:03.444Z",
+      "status": "PASS",
+      "ids": {
+        "payerUser": "b8d250f0-7bf7-44f7-9995-f48c325edd62",
+        "recipientUser": "f6599fbb-474f-4e28-a64e-8e11a42cd46d",
+        "outsiderUser": "b32d2ec6-38f8-42da-a323-5e1a5cc23cd2",
+        "group": "75982980-43c2-4aa2-a32e-9e778bc900d5",
+        "payerMember": "1e391954-364f-4ff8-9f5f-7e701669d20d",
+        "recipientMember": "54fb778a-9762-4605-b14f-22105a417c44",
+        "outsiderMember": "963807ad-de07-4540-9780-66dc0b01796f",
+        "ride": "f66858d3-3b19-4429-b32c-859a9e04b8f8"
+      },
+      "settlementId": "d1cd30b0-7327-4780-b081-2c053314a13d",
+      "worker": {
+        "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-F-confirm",
+        "pid": 241576,
+        "exitCode": 1,
+        "sqlState": "P7501",
+        "error": "P57_CONTROLLED_LEDGER_FAILURE settlement_status=CONFIRMED confirmed_allocations=6000 reserved_allocations=0",
+        "stdout": "",
+        "stderr": "ERROR: P7501: P57_CONTROLLED_LEDGER_FAILURE settlement_status=CONFIRMED confirmed_allocations=6000 reserved_allocations=0\nCONTEXT: PL/pgSQL function phase5_7.trg_ledger_failure() line 17 at RAISE\nSQL statement \"INSERT INTO public.ledger_entries (\n    event_id, group_id, type,\n    from_member_id, from_member_name_snapshot,\n    to_member_id, to_member_name_snapshot,\n    amount_paise, settlement_id, idempotency_key\n  ) VALUES (\n    'settlement_confirmed:' || p_settlement_id::text,\n    v_group_id,\n    'SETTLEMENT_CONFIRMED',\n    v_settlement.payer_member_id, v_settlement.payer_name_snapshot,\n    v_settlement.recipient_member_id, v_settlement.recipient_name_snapshot,\n    v_settlement.amount_paise,\n    p_settlement_id,\n    'settlement_confirmed:' || p_settlement_id::text\n  )\"\nPL/pgSQL function rpc_confirm_payment(uuid,text) line 155 at SQL statement",
+        "timedOut": false,
+        "uncertain": false
+      },
+      "state": {
+        "settlement": "PENDING",
+        "allocations": [
+          {
+            "id": "0b67996e-da40-48b7-b696-e77452e17cba",
+            "settlement_id": "d1cd30b0-7327-4780-b081-2c053314a13d",
+            "group_id": "75982980-43c2-4aa2-a32e-9e778bc900d5",
+            "ride_id": "f66858d3-3b19-4429-b32c-859a9e04b8f8",
+            "debtor_member_id": "1e391954-364f-4ff8-9f5f-7e701669d20d",
+            "creditor_member_id": "54fb778a-9762-4605-b14f-22105a417c44",
+            "amount_paise": 6000,
+            "allocation_state": "RESERVED",
+            "created_at": "2026-12-03T14:47:50.130328+00:00",
+            "updated_at": "2026-12-03T14:47:50.130328+00:00"
+          }
+        ],
+        "ledger": [
+          {
+            "id": "dd1c9d82-e6e0-4025-99ca-7fd0c861aa06",
+            "event_id": "ride_charge:f66858d3-3b19-4429-b32c-859a9e04b8f8",
+            "group_id": "75982980-43c2-4aa2-a32e-9e778bc900d5",
+            "type": "RIDE_CHARGE",
+            "from_member_id": "1e391954-364f-4ff8-9f5f-7e701669d20d",
+            "from_member_name_snapshot": "P57 Payer",
+            "to_member_id": "54fb778a-9762-4605-b14f-22105a417c44",
+            "to_member_name_snapshot": "P57 Recipient",
+            "amount_paise": 10000,
+            "ride_id": "f66858d3-3b19-4429-b32c-859a9e04b8f8",
+            "settlement_id": null,
+            "refund_id": null,
+            "idempotency_key": "ride_charge:f66858d3-3b19-4429-b32c-859a9e04b8f8:1e391954-364f-4ff8-9f5f-7e701669d20d",
+            "created_at": "2026-12-03T14:47:48.476361+00:00"
+          }
+        ],
+        "confirmed_notifications": 0,
+        "claim": null
+      },
+      "barrier": {
+        "settlement_status": "CONFIRMED",
+        "confirmed_allocations": 6000,
+        "reserved_allocations": 0
+      }
+    },
+    "G": {
+      "name": "G",
+      "at": "2026-12-03T14:49:08.350Z",
+      "status": "PASS",
+      "ids": {
+        "payerUser": "cb452db9-afbc-4005-a0b1-0a0098e5194f",
+        "recipientUser": "1a099bca-4132-4961-9506-ab1697c72d97",
+        "outsiderUser": "9ff01de0-ac14-4028-b57b-cdc5695edc98",
+        "group": "2ed6a5ed-63fd-444a-9677-714e5ac960ff",
+        "payerMember": "c4325db7-e421-44df-90a0-ea0de53f5f81",
+        "recipientMember": "30069683-b998-4970-aa0d-a0e5349132e6",
+        "outsiderMember": "5e438cf9-ec4f-4ef5-a100-1d9d00b71ebd",
+        "ride": "126643ab-0d7f-4034-acae-e7d708c6aab7"
+      },
+      "settlementId": "c35b1425-3016-4206-afc0-0ceec9582ba3",
+      "ledgerBefore": [
+        {
+          "id": "157f4561-080f-4b1d-883c-8310a6aa6e43",
+          "event_id": "ride_charge:126643ab-0d7f-4034-acae-e7d708c6aab7",
+          "group_id": "2ed6a5ed-63fd-444a-9677-714e5ac960ff",
+          "type": "RIDE_CHARGE",
+          "from_member_id": "c4325db7-e421-44df-90a0-ea0de53f5f81",
+          "to_member_id": "30069683-b998-4970-aa0d-a0e5349132e6",
+          "amount_paise": "10000",
+          "ride_id": "126643ab-0d7f-4034-acae-e7d708c6aab7",
+          "settlement_id": null,
+          "refund_id": null,
+          "idempotency_key": "ride_charge:126643ab-0d7f-4034-acae-e7d708c6aab7:c4325db7-e421-44df-90a0-ea0de53f5f81",
+          "created_at": "2026-12-03T14:48:04.49838+00:00"
+        },
+        {
+          "id": "ab3bf6ec-8acf-44be-ac49-6769a2fe188c",
+          "event_id": "settlement_confirmed:c35b1425-3016-4206-afc0-0ceec9582ba3",
+          "group_id": "2ed6a5ed-63fd-444a-9677-714e5ac960ff",
+          "type": "SETTLEMENT_CONFIRMED",
+          "from_member_id": "c4325db7-e421-44df-90a0-ea0de53f5f81",
+          "to_member_id": "30069683-b998-4970-aa0d-a0e5349132e6",
+          "amount_paise": "6000",
+          "ride_id": null,
+          "settlement_id": "c35b1425-3016-4206-afc0-0ceec9582ba3",
+          "refund_id": null,
+          "idempotency_key": "settlement_confirmed:c35b1425-3016-4206-afc0-0ceec9582ba3",
+          "created_at": "2026-12-03T14:48:11.946095+00:00"
+        },
+        {
+          "id": "1e9bf773-34a7-4e0c-a38b-9e6b39c31ca5",
+          "event_id": "ride_reversal:126643ab-0d7f-4034-acae-e7d708c6aab7",
+          "group_id": "2ed6a5ed-63fd-444a-9677-714e5ac960ff",
+          "type": "RIDE_REVERSAL",
+          "from_member_id": "30069683-b998-4970-aa0d-a0e5349132e6",
+          "to_member_id": "c4325db7-e421-44df-90a0-ea0de53f5f81",
+          "amount_paise": "10000",
+          "ride_id": "126643ab-0d7f-4034-acae-e7d708c6aab7",
+          "settlement_id": null,
+          "refund_id": null,
+          "idempotency_key": "ride_reversal:126643ab-0d7f-4034-acae-e7d708c6aab7:c4325db7-e421-44df-90a0-ea0de53f5f81",
+          "created_at": "2026-12-03T14:48:14.813781+00:00"
+        }
+      ],
+      "visibilityChecks": {
+        "payer": "2|PAYMENT_CONFIRMED,REFUND_CONFIRMATION_REQUESTED",
+        "recipient": "1|PAYMENT_CONFIRMATION_REQUESTED",
+        "outsider": "0|"
+      },
+      "directPermissionAttempts": {
+        "INSERT": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-G-auth-INSERT",
+          "pid": 241576,
+          "exitCode": 1,
+          "sqlState": "42501",
+          "error": "permission denied for table ledger_entries",
+          "stdout": "",
+          "stderr": "ERROR: 42501: permission denied for table ledger_entries\nHINT: Grant the required privileges to the current role with: GRANT INSERT ON public.ledger_entries TO authenticated;",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "UPDATE": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-G-auth-UPDATE",
+          "pid": 241576,
+          "exitCode": 1,
+          "sqlState": "42501",
+          "error": "permission denied for table ledger_entries",
+          "stdout": "",
+          "stderr": "ERROR: 42501: permission denied for table ledger_entries\nHINT: Grant the required privileges to the current role with: GRANT UPDATE ON public.ledger_entries TO authenticated;",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "DELETE": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-G-auth-DELETE",
+          "pid": 241576,
+          "exitCode": 1,
+          "sqlState": "42501",
+          "error": "permission denied for table ledger_entries",
+          "stdout": "",
+          "stderr": "ERROR: 42501: permission denied for table ledger_entries\nHINT: Grant the required privileges to the current role with: GRANT DELETE ON public.ledger_entries TO authenticated;",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "TRUNCATE": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-G-auth-TRUNCATE",
+          "pid": 241576,
+          "exitCode": 1,
+          "sqlState": "42501",
+          "error": "permission denied for table ledger_entries",
+          "stdout": "",
+          "stderr": "ERROR: 42501: permission denied for table ledger_entries",
+          "timedOut": false,
+          "uncertain": false
+        }
+      },
+      "privilegedTriggerAttempts": {
+        "UPDATE": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-G-postgres-UPDATE",
+          "pid": 241576,
+          "exitCode": 1,
+          "sqlState": "P0001",
+          "error": "ledger_entries is append-only: UPDATE operations are forbidden.",
+          "stdout": "",
+          "stderr": "ERROR: P0001: ledger_entries is append-only: UPDATE operations are forbidden.\nCONTEXT: PL/pgSQL function prevent_ledger_entry_mutation() line 3 at RAISE",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "DELETE": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-G-postgres-DELETE",
+          "pid": 241576,
+          "exitCode": 1,
+          "sqlState": "P0001",
+          "error": "ledger_entries is append-only: DELETE operations are forbidden.",
+          "stdout": "",
+          "stderr": "ERROR: P0001: ledger_entries is append-only: DELETE operations are forbidden.\nCONTEXT: PL/pgSQL function prevent_ledger_entry_mutation() line 3 at RAISE",
+          "timedOut": false,
+          "uncertain": false
+        },
+        "TRUNCATE": {
+          "applicationName": "p57-45aa7191e99ba9e6dc8159a782e2328e-G-postgres-TRUNCATE",
+          "pid": 241576,
+          "exitCode": 1,
+          "sqlState": "P0001",
+          "error": "ledger_entries is append-only: TRUNCATE operations are forbidden.",
+          "stdout": "",
+          "stderr": "ERROR: P0001: ledger_entries is append-only: TRUNCATE operations are forbidden.\nCONTEXT: PL/pgSQL function prevent_ledger_entry_mutation() line 3 at RAISE",
+          "timedOut": false,
+          "uncertain": false
+        }
+      },
+      "notificationTypes": [
+        {
+          "recipient_user_id": "1a099bca-4132-4961-9506-ab1697c72d97",
+          "notification_type": "PAYMENT_CONFIRMATION_REQUESTED"
+        },
+        {
+          "recipient_user_id": "cb452db9-afbc-4005-a0b1-0a0098e5194f",
+          "notification_type": "PAYMENT_CONFIRMED"
+        },
+        {
+          "recipient_user_id": "cb452db9-afbc-4005-a0b1-0a0098e5194f",
+          "notification_type": "REFUND_CONFIRMATION_REQUESTED"
+        }
+      ]
+    }
+  },
+  "boundaries": {
+    "RPC-001": {
+      "name": "RPC-001",
+      "at": "2026-12-03T14:49:47.677Z",
+      "status": "PASS",
+      "cases": [
+        {
+          "caseId": "long-ascii-200",
+          "noteCharLen": 280,
+          "noteOctetLen": 280,
+          "truncated": true
+        },
+        {
+          "caseId": "long-multibyte-198",
+          "noteCharLen": 280,
+          "noteOctetLen": 599,
+          "truncated": true
+        },
+        {
+          "caseId": "exact-boundary-170",
+          "noteCharLen": 280,
+          "noteOctetLen": 280,
+          "truncated": false
+        },
+        {
+          "caseId": "short-40",
+          "noteCharLen": 130,
+          "noteOctetLen": 133,
+          "truncated": false
+        }
+      ]
+    },
+    "RPC-002": {
+      "name": "RPC-002",
+      "at": "2026-12-03T14:50:31.022Z",
+      "status": "PASS",
+      "checks": [
+        "active_ride_refund_rejected_P0409",
+        "legacy_pending_refund_confirm_rejected_P0409",
+        "legacy_pending_refund_reject_released_allocations",
+        "cancelled_ride_with_reversal_refund_confirmed_zero_sum",
+        "cancelled_ride_missing_reversal_rejected_P0409"
+      ]
+    },
+    "RPC-003": {
+      "name": "RPC-003",
+      "at": "2026-12-03T14:52:12.061Z",
+      "status": "PASS",
+      "testedPayloadCount": 31,
+      "leakedIdempotencyClaims": 0
+    },
+    "RPC-004": {
+      "name": "RPC-004",
+      "at": "2026-12-03T14:52:55.747Z",
+      "status": "PASS",
+      "oldMemberId": "27a11663-9466-4cb3-bc19-573692d9e276",
+      "rejoinedMemberId": "9702b331-54ca-4228-af12-a17aba5f673d",
+      "checks": [
+        "inactive_receiver_after_leave_rejected_P0409",
+        "rejoin_creates_distinct_membership_id",
+        "refund_after_rejoin_still_rejected_against_old_membership_P0409",
+        "inactive_receiver_after_admin_removal_rejected_P0409"
+      ]
+    }
+  },
+  "blockers": []
+}

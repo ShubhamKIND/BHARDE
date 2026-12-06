@@ -7,6 +7,10 @@ export const MIGRATION_VERSIONS = [
     `202611280000${String(index + 1).padStart(2, '0')}`,
   ),
   '20261201000001',
+  '20261202000001',
+  '20261203000001',
+  '20261203000002',
+  '20261203000003',
 ];
 
 export class MigrationRunner {

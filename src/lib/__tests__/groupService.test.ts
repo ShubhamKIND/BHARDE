@@ -30,6 +30,9 @@ import {
   reportPayment,
   confirmPayment,
   rejectPayment,
+  reportRefund,
+  confirmRefund,
+  rejectRefund,
   fetchGroupFinancials,
   formatRideDateTimeLabel,
 } from '../../lib/groupService';
@@ -196,6 +199,14 @@ describe('mapDbMemberToGroupMember', () => {
   it('marks isCurrentUser false when currentUserId is null', () => {
     const result = mapDbMemberToGroupMember(makeMember({ user_id: 'user-a' }), null);
     expect(result.isCurrentUser).toBe(false);
+  });
+
+  it('maps userId from row.user_id correctly', () => {
+    const result = mapDbMemberToGroupMember(
+      makeMember({ user_id: 'user-xyz-123' }),
+      null,
+    );
+    expect(result.userId).toBe('user-xyz-123');
   });
 
   it('stubs financial fields to neutral defaults', () => {
@@ -1832,6 +1843,10 @@ describe('fetchGroupFinancials', () => {
     ledgerError = null,
     settlementsError = null,
     allocationsError = null,
+    refunds = [],
+    refundAllocations = [],
+    refundsError = null,
+    refundAllocationsError = null,
     notificationsError = null,
   }: {
     rides?: Record<string, unknown>[];
@@ -1839,12 +1854,16 @@ describe('fetchGroupFinancials', () => {
     ledger?: Record<string, unknown>[];
     settlements?: Record<string, unknown>[];
     allocations?: Record<string, unknown>[];
+    refunds?: Record<string, unknown>[];
+    refundAllocations?: Record<string, unknown>[];
     notifications?: Record<string, unknown>[];
     ridesError?: { message: string } | null;
     sharesError?: { message: string } | null;
     ledgerError?: { message: string } | null;
     settlementsError?: { message: string } | null;
     allocationsError?: { message: string } | null;
+    refundsError?: { message: string } | null;
+    refundAllocationsError?: { message: string } | null;
     notificationsError?: { message: string } | null;
   }) {
     const ridesQuery = {
@@ -1875,6 +1894,17 @@ describe('fetchGroupFinancials', () => {
       eq: vi.fn().mockResolvedValue({ data: allocations, error: allocationsError }),
     };
 
+    const refundsQuery = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      order: vi.fn().mockResolvedValue({ data: refunds, error: refundsError }),
+    };
+
+    const refundAllocationsQuery = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockResolvedValue({ data: refundAllocations, error: refundAllocationsError }),
+    };
+
     const notificationsQuery = {
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
@@ -1887,6 +1917,8 @@ describe('fetchGroupFinancials', () => {
       if (table === 'ledger_entries') return ledgerQuery;
       if (table === 'settlements') return settlementsQuery;
       if (table === 'settlement_allocations') return allocationsQuery;
+      if (table === 'refunds') return refundsQuery;
+      if (table === 'refund_allocations') return refundAllocationsQuery;
       if (table === 'notifications') return notificationsQuery;
       throw new Error(`Unexpected table: ${table}`);
     });
@@ -2549,3 +2581,482 @@ describe('rejectPayment', () => {
     }
   });
 });
+
+// ===========================================================================
+// 21. Stage 2 — Refund Hydration & Reconciliation
+// ===========================================================================
+
+describe('fetchGroupFinancials — Stage 2 refund hydration & reconciliation', () => {
+  function makeRefundHydrationClient({
+    refunds = [],
+    refundAllocations = [],
+    notifications = [],
+    refundsError = null,
+    refundAllocationsError = null,
+  }: {
+    refunds?: Record<string, unknown>[];
+    refundAllocations?: Record<string, unknown>[];
+    notifications?: Record<string, unknown>[];
+    refundsError?: { message: string } | null;
+    refundAllocationsError?: { message: string } | null;
+  }) {
+    const emptyOrder = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      order: vi.fn().mockResolvedValue({ data: [], error: null }),
+    };
+    const emptyEq = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+    };
+    const refundsQuery = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      order: vi.fn().mockResolvedValue({ data: refunds, error: refundsError }),
+    };
+    const refundAllocationsQuery = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockResolvedValue({ data: refundAllocations, error: refundAllocationsError }),
+    };
+    const notificationsQuery = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      order: vi.fn().mockResolvedValue({ data: notifications, error: null }),
+    };
+
+    const from = vi.fn((table: string) => {
+      if (table === 'rides' || table === 'ledger_entries' || table === 'settlements') {
+        return emptyOrder;
+      }
+      if (table === 'ride_shares' || table === 'settlement_allocations') {
+        return emptyEq;
+      }
+      if (table === 'refunds') return refundsQuery;
+      if (table === 'refund_allocations') return refundAllocationsQuery;
+      if (table === 'notifications') return notificationsQuery;
+      throw new Error(`Unexpected table: ${table}`);
+    });
+
+    return { from } as unknown as Parameters<typeof fetchGroupFinancials>[0];
+  }
+
+  it('hydrates PENDING, CONFIRMED, and REJECTED refunds with proper reserved vs confirmed allocations', async () => {
+    const client = makeRefundHydrationClient({
+      refunds: [
+        {
+          id: 'ref-pending',
+          group_id: 'grp-1',
+          original_settlement_id: 'set-1',
+          refunding_member_id: 'mem-pushpa',
+          refunding_name_snapshot: 'Pushpa',
+          receiving_member_id: 'mem-shubhu',
+          receiving_name_snapshot: 'Shubhu',
+          amount_paise: 30000,
+          status: 'PENDING',
+          note: 'Partial UPI',
+          reported_by_member_id: 'mem-pushpa',
+          created_at: '2026-12-04T10:00:00Z',
+          resolved_at: null,
+          confirmation_idempotency_key: 'rk-1',
+        },
+        {
+          id: 'ref-confirmed',
+          group_id: 'grp-1',
+          original_settlement_id: 'set-1',
+          refunding_member_id: 'mem-pushpa',
+          refunding_name_snapshot: 'Pushpa',
+          receiving_member_id: 'mem-shubhu',
+          receiving_name_snapshot: 'Shubhu',
+          amount_paise: 30000,
+          status: 'CONFIRMED',
+          note: null,
+          reported_by_member_id: 'mem-pushpa',
+          created_at: '2026-12-04T09:00:00Z',
+          resolved_at: '2026-12-04T09:05:00Z',
+          confirmation_idempotency_key: 'rk-2',
+        },
+        {
+          id: 'ref-rejected',
+          group_id: 'grp-1',
+          original_settlement_id: 'set-1',
+          refunding_member_id: 'mem-pushpa',
+          refunding_name_snapshot: 'Pushpa',
+          receiving_member_id: 'mem-shubhu',
+          receiving_name_snapshot: 'Shubhu',
+          amount_paise: 10000,
+          status: 'REJECTED',
+          note: 'Not received',
+          reported_by_member_id: 'mem-pushpa',
+          created_at: '2026-12-04T08:00:00Z',
+          resolved_at: '2026-12-04T08:05:00Z',
+          confirmation_idempotency_key: 'rk-3',
+        },
+      ],
+      refundAllocations: [
+        {
+          id: 'ra-1',
+          refund_id: 'ref-pending',
+          group_id: 'grp-1',
+          ride_id: 'ride-1',
+          debtor_member_id: 'mem-shubhu',
+          creditor_member_id: 'mem-pushpa',
+          amount_paise: 30000,
+          status: 'RESERVED',
+        },
+        {
+          id: 'ra-2',
+          refund_id: 'ref-confirmed',
+          group_id: 'grp-1',
+          ride_id: 'ride-1',
+          debtor_member_id: 'mem-shubhu',
+          creditor_member_id: 'mem-pushpa',
+          amount_paise: 30000,
+          status: 'CONFIRMED',
+        },
+        {
+          id: 'ra-3',
+          refund_id: 'ref-rejected',
+          group_id: 'grp-1',
+          ride_id: 'ride-1',
+          debtor_member_id: 'mem-shubhu',
+          creditor_member_id: 'mem-pushpa',
+          amount_paise: 10000,
+          status: 'RELEASED',
+        },
+      ],
+    });
+
+    const result = await fetchGroupFinancials(client, 'grp-1');
+    expect(result.refunds).toHaveLength(3);
+
+    const pending = result.refunds!.find((r) => r.id === 'ref-pending')!;
+    expect(pending.allocations).toEqual([]);
+    expect(pending.reservedAllocations).toHaveLength(1);
+    expect(pending.reservedAllocations[0].amountPaise).toBe(30000);
+    expect(pending.originalSettlementId).toBe('set-1');
+    expect(pending.note).toBe('Partial UPI');
+
+    const confirmed = result.refunds!.find((r) => r.id === 'ref-confirmed')!;
+    expect(confirmed.allocations).toHaveLength(1);
+    expect(confirmed.reservedAllocations).toEqual([]);
+    expect(confirmed.resolvedAtIso).toBe('2026-12-04T09:05:00Z');
+
+    const rejected = result.refunds!.find((r) => r.id === 'ref-rejected')!;
+    expect(rejected.allocations).toEqual([]);
+    expect(rejected.reservedAllocations).toEqual([]);
+  });
+
+  it('includes REFUND_* notifications and reconciles status against linked refund record', async () => {
+    const client = makeRefundHydrationClient({
+      refunds: [
+        {
+          id: 'ref-1',
+          group_id: 'grp-1',
+          original_settlement_id: 'set-1',
+          refunding_member_id: 'mem-pushpa',
+          refunding_name_snapshot: 'Pushpa',
+          receiving_member_id: 'mem-shubhu',
+          receiving_name_snapshot: 'Shubhu',
+          amount_paise: 60000,
+          status: 'CONFIRMED',
+          note: null,
+          reported_by_member_id: 'mem-pushpa',
+          created_at: '2026-12-04T10:00:00Z',
+          resolved_at: '2026-12-04T10:15:00Z',
+          confirmation_idempotency_key: 'rk-1',
+        },
+      ],
+      notifications: [
+        {
+          id: 'notif-ref-req',
+          settlement_id: null,
+          refund_id: 'ref-1',
+          notification_type: 'REFUND_CONFIRMATION_REQUESTED',
+          group_id: 'grp-1',
+          initiator_member_id: 'mem-pushpa',
+          initiator_name_snapshot: 'Pushpa',
+          notification_recipient_member_id: 'mem-shubhu',
+          counterparty_name_snapshot: 'Shubhu',
+          amount_paise: 60000,
+          payment_method: null,
+          note: 'Returned via UPI',
+          status: 'PENDING_CONFIRMATION',
+          created_at: '2026-12-04T10:00:00Z',
+          resolved_at: null,
+        },
+        {
+          id: 'notif-ref-conf',
+          settlement_id: null,
+          refund_id: 'ref-1',
+          notification_type: 'REFUND_CONFIRMED',
+          group_id: 'grp-1',
+          initiator_member_id: 'mem-pushpa',
+          initiator_name_snapshot: 'Pushpa',
+          notification_recipient_member_id: 'mem-shubhu',
+          counterparty_name_snapshot: 'Shubhu',
+          amount_paise: 60000,
+          payment_method: null,
+          note: null,
+          status: 'CONFIRMED',
+          created_at: '2026-12-04T10:15:00Z',
+          resolved_at: '2026-12-04T10:15:00Z',
+        },
+      ],
+    });
+
+    const result = await fetchGroupFinancials(client, 'grp-1');
+    expect(result.notifications).toHaveLength(2);
+
+    expect(result.notifications[0]).toMatchObject({
+      id: 'notif-ref-req',
+      kind: 'REFUND',
+      refundId: 'ref-1',
+      notificationType: 'REFUND_CONFIRMATION_REQUESTED',
+      payerMemberId: 'mem-pushpa',
+      payerNameSnapshot: 'Pushpa',
+      recipientMemberId: 'mem-shubhu',
+      recipientNameSnapshot: 'Shubhu',
+      amountPaise: 60000,
+      status: 'CONFIRMED',
+      resolvedAtIso: '2026-12-04T10:15:00Z',
+    });
+
+    // REFUND_CONFIRMED notification goes to Pushpa with Pushpa as payer (refunder) & Shubhu as receiver
+    expect(result.notifications[1]).toMatchObject({
+      id: 'notif-ref-conf',
+      kind: 'REFUND',
+      refundId: 'ref-1',
+      notificationType: 'REFUND_CONFIRMED',
+      payerMemberId: 'mem-pushpa',
+      payerNameSnapshot: 'Pushpa',
+      recipientMemberId: 'mem-shubhu',
+      recipientNameSnapshot: 'Shubhu',
+      status: 'CONFIRMED',
+    });
+  });
+
+  it('propagates refunds and refund_allocations read errors', async () => {
+    const client1 = makeRefundHydrationClient({
+      refundsError: { message: 'Refunds read failed' },
+    });
+    await expect(fetchGroupFinancials(client1, 'grp-1')).rejects.toThrow(
+      'Failed to fetch group refunds: Refunds read failed',
+    );
+
+    const client2 = makeRefundHydrationClient({
+      refundAllocationsError: { message: 'Refund allocations read failed' },
+    });
+    await expect(fetchGroupFinancials(client2, 'grp-1')).rejects.toThrow(
+      'Failed to fetch refund allocations: Refund allocations read failed',
+    );
+  });
+});
+
+// ===========================================================================
+// 22. reportRefund / confirmRefund / rejectRefund
+// ===========================================================================
+
+describe('reportRefund', () => {
+  const validAllocations = [
+    {
+      rideId: 'ride-1',
+      debtorMemberId: 'mem-shubhu',
+      creditorMemberId: 'mem-pushpa',
+      amountPaise: 60000,
+    },
+  ];
+
+  it('validates inputs before calling RPC', async () => {
+    const client = makeRpcStub({ data: null, error: null });
+    await expect(
+      reportRefund(client, {
+        originalSettlementId: '  ',
+        amountPaise: 60000,
+        allocations: validAllocations,
+      }),
+    ).rejects.toThrow('Original settlement ID is required.');
+
+    await expect(
+      reportRefund(client, {
+        originalSettlementId: 'set-1',
+        amountPaise: 0,
+        allocations: validAllocations,
+      }),
+    ).rejects.toThrow('Refund amount must be a positive integer in paise up to ₹10,00,00,000.');
+
+    await expect(
+      reportRefund(client, {
+        originalSettlementId: 'set-1',
+        amountPaise: 50000,
+        allocations: validAllocations,
+      }),
+    ).rejects.toThrow('The sum of allocations must equal the total refund amount.');
+  });
+
+  it('calls rpc_report_refund with exact parameters and maps result', async () => {
+    let capturedMethod = '';
+    let capturedArgs: unknown = null;
+    const client = {
+      rpc: vi.fn((method: string, args: unknown) => {
+        capturedMethod = method;
+        capturedArgs = args;
+        return Promise.resolve({
+          data: {
+            refund_id: 'ref-new',
+            original_settlement_id: 'set-1',
+            group_id: 'grp-1',
+            status: 'PENDING',
+            amount_paise: 60000,
+          },
+          error: null,
+        });
+      }),
+    } as unknown as Parameters<typeof reportRefund>[0];
+
+    const res = await reportRefund(client, {
+      originalSettlementId: 'set-1',
+      amountPaise: 60000,
+      allocations: validAllocations,
+      note: 'Refunded via UPI',
+      idempotencyKey: 'ref-key-1',
+    });
+
+    expect(capturedMethod).toBe('rpc_report_refund');
+    expect(capturedArgs).toEqual({
+      p_original_settlement_id: 'set-1',
+      p_amount_paise: 60000,
+      p_allocations: [
+        {
+          ride_id: 'ride-1',
+          debtor_member_id: 'mem-shubhu',
+          creditor_member_id: 'mem-pushpa',
+          amount_paise: 60000,
+        },
+      ],
+      p_note: 'Refunded via UPI',
+      p_idempotency_key: 'ref-key-1',
+    });
+
+    expect(res).toEqual({
+      refundId: 'ref-new',
+      originalSettlementId: 'set-1',
+      groupId: 'grp-1',
+      status: 'PENDING',
+      amountPaise: 60000,
+    });
+  });
+
+  it('maps backend refund report errors accurately', async () => {
+    const errorCases: [string, string][] = [
+      ['ORIGINAL_SETTLEMENT_NOT_FOUND', 'Original settlement record was not found.'],
+      ['ORIGINAL_SETTLEMENT_NOT_CONFIRMED', 'Refunds can only be reported against confirmed payments.'],
+      ['REFUNDER_MUST_BE_ORIGINAL_RECIPIENT', 'Only the member who received the original payment can report a refund.'],
+      ['RIDE_NOT_CANCELLED', 'Refunds can only be reported for cancelled rides.'],
+      ['INSUFFICIENT_REFUND_CAPACITY', 'Refund amount exceeds the remaining refundable amount for this ride.'],
+      ['IDEMPOTENCY_KEY_REUSED', 'Idempotency key reused with different parameters.'],
+    ];
+
+    for (const [code, expectedMessage] of errorCases) {
+      const client = makeRpcStub({ data: null, error: { message: `P0400: ${code}` } });
+      await expect(
+        reportRefund(client, {
+          originalSettlementId: 'set-1',
+          amountPaise: 60000,
+          allocations: validAllocations,
+        }),
+      ).rejects.toThrow(expectedMessage);
+    }
+  });
+});
+
+describe('confirmRefund', () => {
+  it('calls rpc_confirm_refund and maps CONFIRMED result', async () => {
+    const client = makeRpcStub({
+      data: {
+        refund_id: 'ref-1',
+        group_id: 'grp-1',
+        status: 'CONFIRMED',
+        amount_paise: 60000,
+      },
+      error: null,
+    });
+
+    const res = await confirmRefund(client, {
+      refundId: 'ref-1',
+      idempotencyKey: 'confirm-ref-1',
+    });
+
+    expect(res).toEqual({
+      refundId: 'ref-1',
+      groupId: 'grp-1',
+      status: 'CONFIRMED',
+      amountPaise: 60000,
+    });
+  });
+
+  it('maps confirmRefund backend errors accurately', async () => {
+    const errorCases: [string, string][] = [
+      ['REFUND_NOT_FOUND', 'Refund record not found.'],
+      ['REFUND_NOT_PENDING', 'This refund is no longer pending confirmation.'],
+      ['CONFIRMER_MUST_BE_REFUND_RECEIVER', 'Only the member receiving the refund can confirm it.'],
+      ['INSUFFICIENT_REFUND_CAPACITY', 'Cannot confirm refund: refund exceeds remaining refundable capacity.'],
+    ];
+
+    for (const [code, expectedMessage] of errorCases) {
+      const client = makeRpcStub({ data: null, error: { message: `P0403: ${code}` } });
+      await expect(confirmRefund(client, { refundId: 'ref-1' })).rejects.toThrow(
+        expectedMessage,
+      );
+    }
+  });
+});
+
+describe('rejectRefund', () => {
+  it('calls rpc_reject_payment / rpc_reject_refund and maps REJECTED result', async () => {
+    let capturedMethod = '';
+    const client = {
+      rpc: vi.fn((method: string) => {
+        capturedMethod = method;
+        return Promise.resolve({
+          data: {
+            refund_id: 'ref-1',
+            group_id: 'grp-1',
+            status: 'REJECTED',
+            amount_paise: 60000,
+          },
+          error: null,
+        });
+      }),
+    } as unknown as Parameters<typeof rejectRefund>[0];
+
+    const res = await rejectRefund(client, {
+      refundId: 'ref-1',
+      note: 'Not received yet',
+      idempotencyKey: 'rej-ref-1',
+    });
+
+    expect(capturedMethod).toBe('rpc_reject_refund');
+    expect(res).toEqual({
+      refundId: 'ref-1',
+      groupId: 'grp-1',
+      status: 'REJECTED',
+      amountPaise: 60000,
+    });
+  });
+
+  it('maps rejectRefund backend errors accurately', async () => {
+    const errorCases: [string, string][] = [
+      ['REFUND_NOT_FOUND', 'Refund record not found.'],
+      ['REFUND_NOT_PENDING', 'This refund is no longer pending confirmation.'],
+      ['REJECTER_MUST_BE_REFUND_RECEIVER', 'Only the member receiving the refund can reject it.'],
+    ];
+
+    for (const [code, expectedMessage] of errorCases) {
+      const client = makeRpcStub({ data: null, error: { message: `P0403: ${code}` } });
+      await expect(rejectRefund(client, { refundId: 'ref-1' })).rejects.toThrow(
+        expectedMessage,
+      );
+    }
+  });
+});
+

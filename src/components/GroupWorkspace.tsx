@@ -21,15 +21,29 @@ import {
   XCircleIcon,
 } from './Icons';
 import { PaymentNotificationsList } from './PaymentNotificationsList';
-import { RecordPaymentModal, type ReportPaymentFormPayload } from './RecordPaymentModal';
+import {
+  RecordPaymentModal,
+  type PaymentModalMode,
+  type ReportPaymentFormPayload,
+} from './RecordPaymentModal';
+import {
+  ReportRefundModal,
+  type ReportRefundFormPayload,
+} from './ReportRefundModal';
 import { InviteManagementModal } from './InviteManagementModal';
+import { GroupChatPanel } from './GroupChatPanel';
 import { Modal } from './Modal';
 import { generateIdempotencyKey } from '../lib/groupService';
 import type { PendingPaymentSubmission } from '../utils/pendingPaymentSubmissions';
 import { formatPaiseToInr as formatPendingPaise } from '../utils/money';
+import type { RefundObligationSummary } from '../utils/projections';
 
 interface GroupWorkspaceProps {
   group: GroupSummary;
+  /** Authenticated user ID (`auth.uid()`) used for private group chat synchronization. */
+  currentUserId?: string | null;
+  /** Whether the selected group is still confirmed accessible in application state. */
+  isGroupAccessible?: boolean;
   /** Active members for this group, pre-fetched from Supabase (Phase 5.5.2). */
   members?: ReadonlyArray<GroupMember>;
   projection: GroupProjection;
@@ -49,6 +63,18 @@ interface GroupWorkspaceProps {
     groupId: string,
     settlementId: string,
     actorMemberId: string,
+  ) => void | Promise<void>;
+  onReportRefund?: (payload: ReportRefundFormPayload) => void | Promise<void>;
+  onConfirmRefund?: (
+    groupId: string,
+    refundId: string,
+    actorMemberId: string,
+  ) => void | Promise<void>;
+  onRejectRefund?: (
+    groupId: string,
+    refundId: string,
+    actorMemberId: string,
+    note?: string,
   ) => void | Promise<void>;
   onLeaveGroup?: (groupId: string, idempotencyKey?: string) => Promise<unknown>;
   onRemoveMember?: (groupId: string, targetMemberId: string, idempotencyKey?: string) => Promise<unknown>;
@@ -94,6 +120,8 @@ const SETTLEMENT_STATUS_META: Record<
 
 export function GroupWorkspace({
   group,
+  currentUserId = null,
+  isGroupAccessible = true,
   members,
   projection,
   activities: allActivities,
@@ -105,6 +133,9 @@ export function GroupWorkspace({
   onReportPayment,
   onConfirmPayment,
   onRejectPayment,
+  onReportRefund,
+  onConfirmRefund,
+  onRejectRefund,
   onLeaveGroup,
   onRemoveMember,
   onChangeMemberRole,
@@ -117,6 +148,16 @@ export function GroupWorkspace({
 }: GroupWorkspaceProps) {
   const [recordingDebt, setRecordingDebt] =
     useState<OutstandingDebtSummary | null>(null);
+  const [recordingMode, setRecordingMode] =
+    useState<PaymentModalMode>('DIRECT_UPI');
+  const [recordingInitialAmountPaise, setRecordingInitialAmountPaise] =
+    useState<number | undefined>(undefined);
+  const [reportingRefundObligation, setReportingRefundObligation] =
+    useState<RefundObligationSummary | null>(null);
+  const [inFlightRefundOps, setInFlightRefundOps] = useState<
+    Record<string, 'confirming' | 'rejecting'>
+  >({});
+  const inFlightRefundRef = useRef<Record<string, boolean>>({});
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
 
   // Membership modal states
@@ -150,6 +191,15 @@ export function GroupWorkspace({
   const groupMembers = (members ?? []).filter((m) => m.groupId === group.id);
   const currentUserMember = groupMembers.find((m) => m.isCurrentUser);
   const currentUserMemberId = currentUserMember?.id;
+  const resolvedCurrentUserId = currentUserId ?? currentUserMember?.userId ?? null;
+  const hasActiveMembership =
+    groupMembers.length === 0 || Boolean(currentUserMember);
+  const isChatEnabled =
+    activeSection === 'chat' &&
+    isGroupAccessible &&
+    hasActiveMembership &&
+    Boolean(group.id) &&
+    Boolean(resolvedCurrentUserId);
   const isCurrentUserAdmin = currentUserMember?.role === 'ADMIN';
   const groupNotifications = notifications.filter((n) => n.groupId === group.id);
   const {
@@ -162,7 +212,31 @@ export function GroupWorkspace({
     rideHistory,
     settlements,
     outstandingDebts,
+    refunds = [],
+    refundObligations = [],
   } = projection;
+
+  const handleRefundAction = async (
+    refundId: string,
+    kind: 'confirming' | 'rejecting',
+    fn: () => void | Promise<void>,
+  ) => {
+    if (inFlightRefundRef.current[refundId] || inFlightRefundOps[refundId]) return;
+    inFlightRefundRef.current[refundId] = true;
+    setInFlightRefundOps((prev) => ({ ...prev, [refundId]: kind }));
+    try {
+      await Promise.resolve(fn());
+    } catch {
+      // Callers (e.g. App.tsx) surface errors via global alert banner.
+    } finally {
+      delete inFlightRefundRef.current[refundId];
+      setInFlightRefundOps((prev) => {
+        const next = { ...prev };
+        delete next[refundId];
+        return next;
+      });
+    }
+  };
 
   const activities = allActivities.filter((a) => a.groupId === group.id);
 
@@ -682,69 +756,254 @@ export function GroupWorkspace({
                   (sum, d) => sum + d.refundDuePaise,
                   0,
                 );
+                const totalRefunded = debts.reduce(
+                  (sum, d) => sum + d.refundedPaise,
+                  0,
+                );
+                const rideObligations =
+                  ride.status === 'CANCELLED'
+                    ? refundObligations.filter((o) => o.rideId === ride.id)
+                    : [];
+                const rideRefunds =
+                  ride.status === 'CANCELLED'
+                    ? refunds.filter((r) => {
+                        if (
+                          r.allocations.some((a) => a.rideId === ride.id) ||
+                          r.reservedAllocations.some((a) => a.rideId === ride.id)
+                        ) {
+                          return true;
+                        }
+                        if (r.originalSettlementId) {
+                          const linkedSettlement = settlements.find(
+                            (s) => s.id === r.originalSettlementId,
+                          );
+                          return Boolean(
+                            linkedSettlement?.allocations.some(
+                              (a) => a.rideId === ride.id,
+                            ),
+                          );
+                        }
+                        return false;
+                      })
+                    : [];
 
                 return (
                   <li
                     key={ride.id}
-                    className="flex flex-col gap-2 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                    className="space-y-3 px-4 py-4 sm:px-5"
                   >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-sm font-semibold text-[var(--text-primary)]">
-                          {ride.description}
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-semibold text-[var(--text-primary)]">
+                            {ride.description}
+                          </p>
+                          {ride.status === 'CANCELLED' && (
+                            <span className="pill-give rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                              Cancelled
+                            </span>
+                          )}
+                          {ride.status === 'CANCELLED' &&
+                            totalRefundDue === 0 &&
+                            totalRefunded > 0 && (
+                              <span className="pill-receive rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                                Refunded
+                              </span>
+                            )}
+                        </div>
+                        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                          <span>{ride.dateTimeLabel}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span>Paid by {ride.paidByNameSnapshot}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span>{ride.shares.length} participants</span>
                         </p>
-                        {ride.status === 'CANCELLED' && (
-                          <span className="pill-give rounded-full px-2 py-0.5 text-[11px] font-semibold">
-                            Cancelled
-                          </span>
-                        )}
+                        <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                          {ride.status === 'CANCELLED'
+                            ? totalRefundDue > 0
+                              ? `Refund due: ${formatPaiseToInr(totalRefundDue)}`
+                              : totalRefunded > 0
+                                ? `Cancelled · Refunded ${formatPaiseToInr(totalRefunded)}`
+                                : 'Cancelled · No refund due'
+                            : totalRemainingDebt > 0
+                              ? `Outstanding: ${formatPaiseToInr(totalRemainingDebt)}`
+                              : 'Fully settled'}
+                        </p>
                       </div>
-                      <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                        <span>{ride.dateTimeLabel}</span>
-                        <span aria-hidden="true"> · </span>
-                        <span>Paid by {ride.paidByNameSnapshot}</span>
-                        <span aria-hidden="true"> · </span>
-                        <span>{ride.shares.length} participants</span>
-                      </p>
-                      <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                        {ride.status === 'CANCELLED'
-                          ? totalRefundDue > 0
-                            ? `Refund due: ${formatPaiseToInr(totalRefundDue)}`
-                            : 'Cancelled · No refund due'
-                          : totalRemainingDebt > 0
-                            ? `Outstanding: ${formatPaiseToInr(totalRemainingDebt)}`
-                            : 'Fully settled'}
-                      </p>
+
+                      <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
+                        <span className="amount text-base font-extrabold text-[var(--text-primary)]">
+                          {formatPaiseToInr(ride.totalPaise)}
+                        </span>
+                        {ride.status === 'ACTIVE' &&
+                          (isCurrentUserAdmin ||
+                            (currentUserMemberId &&
+                              (ride.paidByMemberId === currentUserMemberId ||
+                                ride.createdByMemberId === currentUserMemberId))) &&
+                          onCancelRide && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmingCancelRide(ride);
+                                setCancelRideError(null);
+                                // Preserve existing idempotency key if one was already generated for this ride,
+                                // otherwise generate a new key for this cancellation attempt.
+                                setCancelIdempotencyKeys((prev) => {
+                                  if (prev[ride.id]) return prev;
+                                  return { ...prev, [ride.id]: generateIdempotencyKey() };
+                                });
+                              }}
+                              className="inline-flex min-h-8 items-center justify-center rounded-[var(--radius-button)] border border-[var(--border-default)] px-2.5 py-1 text-xs font-semibold text-[var(--color-to-give)] transition-colors hover:bg-[var(--bg-to-give)]"
+                            >
+                              Cancel Ride
+                            </button>
+                          )}
+                      </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
-                      <span className="amount text-base font-extrabold text-[var(--text-primary)]">
-                        {formatPaiseToInr(ride.totalPaise)}
-                      </span>
-                      {ride.status === 'ACTIVE' &&
-                        (isCurrentUserAdmin ||
-                          (currentUserMemberId &&
-                            (ride.paidByMemberId === currentUserMemberId ||
-                              ride.createdByMemberId === currentUserMemberId))) &&
-                        onCancelRide && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setConfirmingCancelRide(ride);
-                              setCancelRideError(null);
-                              // Preserve existing idempotency key if one was already generated for this ride,
-                              // otherwise generate a new key for this cancellation attempt.
-                              setCancelIdempotencyKeys((prev) => {
-                                if (prev[ride.id]) return prev;
-                                return { ...prev, [ride.id]: generateIdempotencyKey() };
-                              });
-                            }}
-                            className="inline-flex min-h-8 items-center justify-center rounded-[var(--radius-button)] border border-[var(--border-default)] px-2.5 py-1 text-xs font-semibold text-[var(--color-to-give)] transition-colors hover:bg-[var(--bg-to-give)]"
-                          >
-                            Cancel Ride
-                          </button>
-                        )}
-                    </div>
+                    {(rideObligations.length > 0 || rideRefunds.length > 0) && (
+                      <div className="space-y-2 rounded-[var(--radius-input)] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-3">
+                        {rideObligations.map((obligation) => {
+                          const canReport =
+                            onReportRefund !== undefined &&
+                            currentUserMemberId === obligation.refundingMemberId &&
+                            obligation.availableRefundablePaise > 0;
+                          return (
+                            <div
+                              key={`${obligation.originalSettlementId}:${obligation.rideId}`}
+                              className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                                  {obligation.refundingDisplayName} owes refund of{' '}
+                                  {formatPaiseToInr(obligation.refundDuePaise)} to{' '}
+                                  {obligation.receivingDisplayName}
+                                </p>
+                                <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                                  Confirmed paid:{' '}
+                                  {formatPaiseToInr(obligation.confirmedPaidPaise)}
+                                  {obligation.confirmedRefundedPaise > 0
+                                    ? ` · Refunded: ${formatPaiseToInr(obligation.confirmedRefundedPaise)}`
+                                    : ''}
+                                  {obligation.pendingReservedPaise > 0
+                                    ? ` · Pending confirmation: ${formatPaiseToInr(obligation.pendingReservedPaise)}`
+                                    : ''}
+                                </p>
+                              </div>
+                              {canReport && (
+                                <button
+                                  type="button"
+                                  onClick={() => setReportingRefundObligation(obligation)}
+                                  className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-[var(--radius-button)] bg-[var(--color-ink-black)] px-3.5 py-2 text-xs font-semibold text-[var(--color-card-white)] transition-opacity hover:opacity-90"
+                                >
+                                  Report Refund Sent
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {rideRefunds.map((refund) => {
+                          const statusMeta = SETTLEMENT_STATUS_META[refund.status];
+                          const isRefunder =
+                            currentUserMemberId === refund.refundingMemberId;
+                          const isReceiver =
+                            currentUserMemberId === refund.receivingMemberId;
+                          const opState = inFlightRefundOps[refund.id];
+                          const isActionInFlight = Boolean(opState);
+                          const canReceiverAct =
+                            refund.status === 'PENDING' &&
+                            isReceiver &&
+                            !isRefunder &&
+                            Boolean(currentUserMemberId) &&
+                            Boolean(onConfirmRefund) &&
+                            Boolean(onRejectRefund);
+
+                          return (
+                            <div
+                              key={refund.id}
+                              className="flex flex-col gap-2 border-t border-[var(--border-default)] pt-2 first:border-t-0 first:pt-0 sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                                    Refund: {refund.refundingNameSnapshot} →{' '}
+                                    {refund.receivingNameSnapshot}{' '}
+                                    ({formatPaiseToInr(refund.amountPaise)})
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusMeta.badgeClass}`}
+                                  >
+                                    {statusMeta.icon}
+                                    <span>{statusMeta.label}</span>
+                                  </span>
+                                </div>
+                                {refund.note && (
+                                  <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                                    &ldquo;{refund.note}&rdquo;
+                                  </p>
+                                )}
+                                {refund.status === 'PENDING' && isRefunder && (
+                                  <p className="mt-0.5 text-[11px] font-medium text-[var(--color-warning-amber)]">
+                                    Pending confirmation from {refund.receivingNameSnapshot}
+                                  </p>
+                                )}
+                                {refund.status === 'REJECTED' && isRefunder && (
+                                  <p className="mt-0.5 text-[11px] font-medium text-[var(--color-to-give)]">
+                                    Marked as not received by {refund.receivingNameSnapshot}
+                                  </p>
+                                )}
+                              </div>
+
+                              {canReceiverAct && currentUserMemberId && (
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isActionInFlight}
+                                    onClick={() =>
+                                      void handleRefundAction(
+                                        refund.id,
+                                        'rejecting',
+                                        () =>
+                                          onRejectRefund!(
+                                            group.id,
+                                            refund.id,
+                                            currentUserMemberId,
+                                          ),
+                                      )
+                                    }
+                                    className="inline-flex min-h-10 items-center justify-center rounded-[var(--radius-button)] border border-[var(--border-default)] px-3 py-1.5 text-xs font-semibold text-[var(--color-to-give)] hover:bg-[var(--bg-to-give)] disabled:opacity-50"
+                                  >
+                                    {opState === 'rejecting' ? 'Rejecting…' : 'Reject Refund'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isActionInFlight}
+                                    onClick={() =>
+                                      void handleRefundAction(
+                                        refund.id,
+                                        'confirming',
+                                        () =>
+                                          onConfirmRefund!(
+                                            group.id,
+                                            refund.id,
+                                            currentUserMemberId,
+                                          ),
+                                      )
+                                    }
+                                    className="inline-flex min-h-10 items-center justify-center rounded-[var(--radius-button)] bg-[var(--color-ink-black)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-card-white)] hover:opacity-90 disabled:opacity-50"
+                                  >
+                                    {opState === 'confirming'
+                                      ? 'Confirming…'
+                                      : 'Confirm Refund Received'}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -786,6 +1045,8 @@ export function GroupWorkspace({
                   }}
                   onConfirmPayment={onConfirmPayment}
                   onRejectPayment={onRejectPayment}
+                  onConfirmRefund={onConfirmRefund}
+                  onRejectRefund={onRejectRefund}
                 />
               </div>
             )}
@@ -878,13 +1139,30 @@ export function GroupWorkspace({
                           {formatPaiseToInr(debt.availablePaise)}
                         </span>
                         {canReportPayment && (
-                          <button
-                            type="button"
-                            onClick={() => setRecordingDebt(debt)}
-                            className="inline-flex min-h-12 items-center justify-center rounded-[var(--radius-button)] bg-[var(--color-ink-black)] px-3.5 py-2 text-xs font-semibold text-[var(--color-card-white)] transition-opacity hover:opacity-90"
-                          >
-                            Record Payment
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRecordingMode('DIRECT_UPI');
+                                setRecordingInitialAmountPaise(undefined);
+                                setRecordingDebt(debt);
+                              }}
+                              className="inline-flex min-h-12 items-center justify-center rounded-[var(--radius-button)] bg-[var(--color-ink-black)] px-3.5 py-2 text-xs font-semibold text-[var(--color-card-white)] transition-opacity hover:opacity-90"
+                            >
+                              Pay via UPI
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRecordingMode('MANUAL_RECORD');
+                                setRecordingInitialAmountPaise(undefined);
+                                setRecordingDebt(debt);
+                              }}
+                              className="inline-flex min-h-12 items-center justify-center rounded-[var(--radius-button)] border border-[var(--border-default)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                            >
+                              Record Payment
+                            </button>
+                          </div>
                         )}
                       </div>
                     </li>
@@ -893,6 +1171,171 @@ export function GroupWorkspace({
               </ul>
             )}
           </div>
+
+          {/* Refunds Due (Cancelled Rides) */}
+          {(refundObligations.length > 0 || refunds.length > 0) && (
+            <div className="space-y-3">
+              <div className="flex items-baseline justify-between">
+                <h2 className="font-[var(--font-heading)] text-lg font-bold text-[var(--text-primary)]">
+                  Refunds due
+                </h2>
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  {refundObligations.length}{' '}
+                  {refundObligations.length === 1 ? 'obligation' : 'obligations'}
+                </span>
+              </div>
+
+              {refundObligations.length > 0 && (
+                <ul className="editorial-card m-0 list-none divide-y divide-[var(--border-default)] p-0">
+                  {refundObligations.map((obligation) => {
+                    const canReport =
+                      onReportRefund !== undefined &&
+                      currentUserMemberId === obligation.refundingMemberId &&
+                      obligation.availableRefundablePaise > 0;
+                    return (
+                      <li
+                        key={`${obligation.originalSettlementId}:${obligation.rideId}`}
+                        className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[var(--text-primary)]">
+                            {obligation.refundingDisplayName} owes refund to{' '}
+                            {obligation.receivingDisplayName}
+                          </p>
+                          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                            {obligation.rideDescription} · Refund due:{' '}
+                            {formatPaiseToInr(obligation.refundDuePaise)}
+                            {obligation.pendingReservedPaise > 0
+                              ? ` · Pending confirmation: ${formatPaiseToInr(obligation.pendingReservedPaise)}`
+                              : ''}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3 sm:justify-end">
+                          <span className="amount text-sm font-bold text-[var(--text-primary)]">
+                            {formatPaiseToInr(obligation.refundDuePaise)}
+                          </span>
+                          {canReport && (
+                            <button
+                              type="button"
+                              onClick={() => setReportingRefundObligation(obligation)}
+                              className="inline-flex min-h-12 items-center justify-center rounded-[var(--radius-button)] bg-[var(--color-ink-black)] px-3.5 py-2 text-xs font-semibold text-[var(--color-card-white)] transition-opacity hover:opacity-90"
+                            >
+                              Report Refund Sent
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              {refunds.length > 0 && (
+                <ul className="editorial-card m-0 list-none divide-y divide-[var(--border-default)] p-0">
+                  {refunds.map((refund) => {
+                    const statusMeta = SETTLEMENT_STATUS_META[refund.status];
+                    const isRefunder =
+                      currentUserMemberId === refund.refundingMemberId;
+                    const isReceiver =
+                      currentUserMemberId === refund.receivingMemberId;
+                    const opState = inFlightRefundOps[refund.id];
+                    const isActionInFlight = Boolean(opState);
+                    const canReceiverAct =
+                      refund.status === 'PENDING' &&
+                      isReceiver &&
+                      !isRefunder &&
+                      Boolean(currentUserMemberId) &&
+                      Boolean(onConfirmRefund) &&
+                      Boolean(onRejectRefund);
+
+                    return (
+                      <li
+                        key={refund.id}
+                        className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[var(--text-primary)]">
+                            Refund: {refund.refundingNameSnapshot} →{' '}
+                            {refund.receivingNameSnapshot}
+                          </p>
+                          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                            {refund.note ? `"${refund.note}"` : 'Cancelled ride refund'}
+                          </p>
+                          {refund.status === 'PENDING' && isRefunder && (
+                            <p className="mt-0.5 text-xs font-medium text-[var(--color-warning-amber)]">
+                              Pending confirmation from {refund.receivingNameSnapshot}
+                            </p>
+                          )}
+                          {refund.status === 'REJECTED' && isRefunder && (
+                            <p className="mt-0.5 text-xs font-medium text-[var(--color-to-give)]">
+                              Marked as not received by {refund.receivingNameSnapshot}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2.5 sm:justify-end">
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${statusMeta.badgeClass}`}
+                          >
+                            {statusMeta.icon}
+                            <span>{statusMeta.label}</span>
+                          </span>
+                          <span className="amount shrink-0 text-base font-extrabold text-[var(--text-primary)]">
+                            {formatPaiseToInr(refund.amountPaise)}
+                          </span>
+                          {canReceiverAct && currentUserMemberId && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={isActionInFlight}
+                                onClick={() =>
+                                  void handleRefundAction(
+                                    refund.id,
+                                    'rejecting',
+                                    () =>
+                                      onRejectRefund!(
+                                        group.id,
+                                        refund.id,
+                                        currentUserMemberId,
+                                      ),
+                                  )
+                                }
+                                className="inline-flex min-h-10 items-center justify-center rounded-[var(--radius-button)] border border-[var(--border-default)] px-3 py-1.5 text-xs font-semibold text-[var(--color-to-give)] hover:bg-[var(--bg-to-give)] disabled:opacity-50"
+                              >
+                                {opState === 'rejecting' ? 'Rejecting…' : 'Reject Refund'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isActionInFlight}
+                                onClick={() =>
+                                  void handleRefundAction(
+                                    refund.id,
+                                    'confirming',
+                                    () =>
+                                      onConfirmRefund!(
+                                        group.id,
+                                        refund.id,
+                                        currentUserMemberId,
+                                      ),
+                                  )
+                                }
+                                className="inline-flex min-h-10 items-center justify-center rounded-[var(--radius-button)] bg-[var(--color-ink-black)] px-3.5 py-1.5 text-xs font-semibold text-[var(--color-card-white)] hover:opacity-90 disabled:opacity-50"
+                              >
+                                {opState === 'confirming'
+                                  ? 'Confirming…'
+                                  : 'Confirm Refund Received'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
 
           {/* Smart Settlement Suggestions (separate from Ride History) */}
           <div className="space-y-3">
@@ -919,19 +1362,79 @@ export function GroupWorkspace({
               </div>
             ) : (
               <ul className="editorial-card m-0 list-none divide-y divide-[var(--border-default)] p-0">
-                {smartSettlements.map((suggestion) => (
-                  <li
-                    key={`${suggestion.fromMemberId}-${suggestion.toMemberId}`}
-                    className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5"
-                  >
-                    <p className="text-sm font-semibold text-[var(--text-primary)]">
-                      {suggestion.fromDisplayName} → {suggestion.toDisplayName}
-                    </p>
-                    <span className="amount shrink-0 text-sm font-bold text-[var(--text-primary)]">
-                      {formatPaiseToInr(suggestion.amountPaise)}
-                    </span>
-                  </li>
-                ))}
+                {smartSettlements.map((suggestion) => {
+                  const directDebt = outstandingDebts.find(
+                    (d) =>
+                      d.debtorMemberId === suggestion.fromMemberId &&
+                      d.creditorMemberId === suggestion.toMemberId,
+                  );
+                  const matchingRefundObligation = refundObligations.find(
+                    (o) =>
+                      o.refundingMemberId === suggestion.fromMemberId &&
+                      o.receivingMemberId === suggestion.toMemberId,
+                  );
+                  const isCurrentUserPayer =
+                    onReportPayment !== undefined &&
+                    suggestion.fromMemberId === currentUserMemberId &&
+                    suggestion.amountPaise > 0;
+                  const canPayDirectly =
+                    isCurrentUserPayer &&
+                    directDebt !== undefined &&
+                    directDebt.availablePaise > 0;
+                  const isPendingConfirmation =
+                    isCurrentUserPayer &&
+                    directDebt !== undefined &&
+                    directDebt.availablePaise <= 0 &&
+                    directDebt.pendingReservedPaise > 0;
+
+                  return (
+                    <li
+                      key={`${suggestion.fromMemberId}-${suggestion.toMemberId}`}
+                      className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[var(--text-primary)]">
+                          {suggestion.fromDisplayName} → {suggestion.toDisplayName}
+                        </p>
+                        {isPendingConfirmation && (
+                          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                            Pending confirmation from {suggestion.toDisplayName}
+                          </p>
+                        )}
+                        {!directDebt && matchingRefundObligation && (
+                          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                            Refund from cancelled ride — report or confirm in Refunds due above
+                          </p>
+                        )}
+                        {isCurrentUserPayer && !directDebt && !matchingRefundObligation && (
+                          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                            Net group transfer — settle direct ride debts above
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between gap-3 sm:justify-end">
+                        <span className="amount shrink-0 text-sm font-bold text-[var(--text-primary)]">
+                          {formatPaiseToInr(suggestion.amountPaise)}
+                        </span>
+                        {canPayDirectly && directDebt && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRecordingMode('DIRECT_UPI');
+                              setRecordingInitialAmountPaise(
+                                Math.min(suggestion.amountPaise, directDebt.availablePaise),
+                              );
+                              setRecordingDebt(directDebt);
+                            }}
+                            className="inline-flex min-h-12 items-center justify-center rounded-[var(--radius-button)] bg-[var(--color-ink-black)] px-3.5 py-2 text-xs font-semibold text-[var(--color-card-white)] transition-opacity hover:opacity-90"
+                          >
+                            Pay via UPI
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -948,7 +1451,15 @@ export function GroupWorkspace({
               </span>
             </div>
 
-            {settlements.length === 0 ? (
+            {isFinancialPending ? (
+              <div className="editorial-card p-5 text-sm text-[var(--text-secondary)]" role="status">
+                Loading settlements…
+              </div>
+            ) : isFinancialError ? (
+              <div className="editorial-card p-5 text-sm text-[var(--color-error,#dc2626)]" role="alert">
+                Unable to load settlement history.
+              </div>
+            ) : settlements.length === 0 ? (
               <div className="editorial-card p-6 text-center">
                 <p className="text-sm font-semibold text-[var(--text-primary)]">
                   No settlements recorded
@@ -1004,7 +1515,7 @@ export function GroupWorkspace({
           role="tabpanel"
           id="group-panel-chat"
           aria-labelledby="group-tab-chat"
-          className="space-y-4"
+          className="space-y-3"
         >
           <div className="flex items-baseline justify-between">
             <h2 className="font-[var(--font-heading)] text-lg font-bold text-[var(--text-primary)]">
@@ -1015,14 +1526,15 @@ export function GroupWorkspace({
             </span>
           </div>
 
-          <div className="editorial-card p-5 sm:p-6">
-            <p className="text-sm font-semibold text-[var(--text-primary)]">
-              Chat is unavailable
-            </p>
-            <p className="mt-1 text-sm leading-relaxed text-[var(--text-secondary)]">
-              {group.name} does not have a saved message history. Messages are not stored, and this tab does not show sample conversations.
-            </p>
-          </div>
+          <GroupChatPanel
+            key={`${group.id}:${resolvedCurrentUserId ?? ''}`}
+            groupId={group.id}
+            groupName={group.name}
+            currentUserId={resolvedCurrentUserId}
+            currentUserMemberId={currentUserMemberId ?? null}
+            members={groupMembers}
+            enabled={isChatEnabled}
+          />
         </section>
       )}
 
@@ -1030,9 +1542,36 @@ export function GroupWorkspace({
         <RecordPaymentModal
           groupId={group.id}
           groupName={group.name}
-          debt={recordingDebt}
-          onClose={() => setRecordingDebt(null)}
+          debt={
+            outstandingDebts.find(
+              (d) =>
+                d.debtorMemberId === recordingDebt.debtorMemberId &&
+                d.creditorMemberId === recordingDebt.creditorMemberId,
+            ) ?? { ...recordingDebt, availablePaise: 0 }
+          }
+          members={groupMembers}
+          mode={recordingMode}
+          initialAmountPaise={recordingInitialAmountPaise}
+          onClose={() => {
+            setRecordingDebt(null);
+            setRecordingInitialAmountPaise(undefined);
+          }}
           onSubmit={onReportPayment}
+        />
+      )}
+
+      {reportingRefundObligation && onReportRefund && (
+        <ReportRefundModal
+          groupId={group.id}
+          obligation={
+            refundObligations.find(
+              (o) =>
+                o.originalSettlementId === reportingRefundObligation.originalSettlementId &&
+                o.rideId === reportingRefundObligation.rideId,
+            ) ?? reportingRefundObligation
+          }
+          onClose={() => setReportingRefundObligation(null)}
+          onSubmit={onReportRefund}
         />
       )}
 

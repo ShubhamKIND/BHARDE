@@ -478,7 +478,9 @@ export function appFinancialReducer(
         settlements: isDemoGroup
           ? existing.settlements
           : (action.financials.settlements ?? []),
-        refunds: isDemoGroup ? existing.refunds : [],
+        refunds: isDemoGroup
+          ? existing.refunds
+          : (action.financials.refunds ?? []),
       };
 
       const nextFinancialStates = {
@@ -610,7 +612,7 @@ export function appFinancialReducer(
           [action.groupId]: result.value.state,
         },
         notifications: state.notifications.map((n) =>
-          rejectedSetIds.has(n.settlementId)
+          n.settlementId && rejectedSetIds.has(n.settlementId)
             ? { ...n, status: 'REJECTED', resolvedAtIso: nowIso }
             : n,
         ),
@@ -820,7 +822,7 @@ export function appFinancialReducer(
         },
         activities: nextActivities,
         notifications: state.notifications.map((n) =>
-          n.settlementId === action.settlementId
+          n.kind !== 'REFUND' && n.settlementId === action.settlementId
             ? { ...n, status: 'CONFIRMED', resolvedAtIso: nowIso }
             : n,
         ),
@@ -850,7 +852,7 @@ export function appFinancialReducer(
         },
         activities: [result.value.activity, ...state.activities],
         notifications: state.notifications.map((n) =>
-          n.settlementId === action.settlementId
+          n.kind !== 'REFUND' && n.settlementId === action.settlementId
             ? { ...n, status: 'REJECTED', resolvedAtIso: nowIso }
             : n,
         ),

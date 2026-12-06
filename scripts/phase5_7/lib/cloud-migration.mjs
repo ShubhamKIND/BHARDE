@@ -1,9 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { MIGRATION_VERSIONS } from './migration.mjs';
+import { MIGRATION_VERSIONS as BASE_MIGRATION_VERSIONS } from './migration.mjs';
 
-export { MIGRATION_VERSIONS };
+export const MIGRATION_VERSIONS = [
+  ...BASE_MIGRATION_VERSIONS.filter((version) => version < '20261202000001'),
+  '20261202000001',
+  ...BASE_MIGRATION_VERSIONS.filter((version) => version > '20261202000001'),
+];
 
 export async function inspectLocalMigrations(repositoryRoot) {
   const dir = path.join(repositoryRoot, 'supabase', 'migrations');

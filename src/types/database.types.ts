@@ -57,6 +57,38 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"group_messages": {
+                  Row: {
+                    "body": string,"client_nonce": string | null,"created_at": string,"group_id": string,"id": string,"sender_member_id": string,"sender_name_snapshot": string,"sender_user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "body": string,"client_nonce"?: string | null,"created_at"?: string,"group_id": string,"id"?: string,"sender_member_id"?: string,"sender_name_snapshot"?: string,"sender_user_id"?: string
+                  }
+                  Update: {
+                    [_ in never]: never
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "fk_group_messages_sender_member"
+      columns: ["sender_member_id","group_id","sender_user_id"]
+isOneToOne: false
+      referencedRelation: "group_members"
+      referencedColumns: ["id","group_id","user_id"]
+    },{
+      foreignKeyName: "group_messages_group_id_fkey"
+      columns: ["group_id"]
+isOneToOne: false
+      referencedRelation: "groups"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "group_messages_sender_user_id_fkey"
+      columns: ["sender_user_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"groups": {
                   Row: {
                     "created_at": string,"created_by": string,"description": string | null,"id": string,"name": string,"updated_at": string
