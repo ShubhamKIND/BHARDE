@@ -27,6 +27,37 @@ if [ -z "${DATABASE_URL}" ]; then
   exit 1
 fi
 
+# Track disposable fixture identifiers for cleanup trap
+TEST_USER_ID=""
+TEST_GROUP_ID=""
+TEST_MEMBER_ID=""
+TEST_NONCE_DUP=""
+CLEANUP_RUN=0
+
+cleanup() {
+  local exit_code=$?
+  if [ "${CLEANUP_RUN}" -eq 1 ]; then
+    return
+  fi
+  CLEANUP_RUN=1
+
+  if [ -n "${TEST_GROUP_ID}" ] && [ -n "${TEST_USER_ID}" ]; then
+    echo "Running cleanup for disposable test fixture..."
+    local cleanup_sql="
+    DELETE FROM public.group_messages WHERE group_id = '${TEST_GROUP_ID}';
+    DELETE FROM public.group_members WHERE group_id = '${TEST_GROUP_ID}';
+    DELETE FROM public.groups WHERE id = '${TEST_GROUP_ID}';
+    DELETE FROM public.profiles WHERE id = '${TEST_USER_ID}';
+    "
+    psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -c "${cleanup_sql}" > /dev/null 2>&1 || true
+    echo "Cleanup completed."
+  fi
+
+  exit "${exit_code}"
+}
+
+trap cleanup EXIT INT TERM
+
 echo "=== BHARDE Phase C7: True Concurrency Test Harness ==="
 echo "Target Database: [Redacted for Safety]"
 
@@ -185,15 +216,5 @@ if [ ${NONCE_SUCCESS_COUNT} -ne 1 ] || [ ${UNIQUE_FAIL_COUNT} -ne 1 ]; then
   exit 1
 fi
 echo "Test 2 PASSED: Unique index and trigger idempotency bypass correctly handled concurrent duplicate nonces."
-
-# Cleanup disposable test records
-CLEANUP_SQL="
-DELETE FROM public.group_messages WHERE group_id = '${TEST_GROUP_ID}';
-DELETE FROM public.group_members WHERE group_id = '${TEST_GROUP_ID}';
-DELETE FROM public.groups WHERE id = '${TEST_GROUP_ID}';
-DELETE FROM public.profiles WHERE id = '${TEST_USER_ID}';
-"
-psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -c "${CLEANUP_SQL}" > /dev/null
-echo "Disposable test data successfully cleaned up."
 
 echo "=== ALL TRUE CONCURRENCY TESTS PASSED SUCCESSFULLY ==="
