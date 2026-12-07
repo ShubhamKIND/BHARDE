@@ -3,40 +3,61 @@
 -- ============================================================================
 -- Wrapped in BEGIN ... ROLLBACK so no test records persist.
 -- Verifies:
---   1. Catalog check: covering index idx_group_messages_group_sender_created exists.
---   2. Privilege check: private.derive_group_message_sender() has REVOKE ALL from
---      PUBLIC, anon, authenticated.
---   3. Rate limit enforcement: active user sending > 20 messages in 1 minute in
+--   1. Catalog check: covering index idx_group_messages_group_sender_created exists,
+--      matches exact expected definition using pg_get_indexdef, and is valid (indisvalid) and ready (indisready).
+--   2. Privilege check: private.derive_group_message_sender() has EXECUTE revoked
+--      from PUBLIC (grantee OID 0), anon, and authenticated using aclexplode, acldefault('f'::char, ...),
+--      and non-NULL role OID verification.
+--   3. Trigger attachment and security invoker property.
+--   4. Rate limit enforcement: active user sending > 20 messages in 1 minute in
 --      the same group triggers exception 'P0429' (RATE_LIMIT_EXCEEDED).
---   4. Idempotency bypass: resending an already committed client_nonce at or beyond
+--   5. Idempotency bypass: resending an already committed client_nonce at or beyond
 --      the rate limit triggers unique constraint violation '23505' (allowing client
 --      recovery) rather than false positive 'P0429'.
---   5. Sender isolation: user B's rate limit quota is completely independent of user A.
---   6. Group isolation: user A's messages in Group 2 are completely independent of Group 1.
+--   6. Sender isolation: user B's rate limit quota is completely independent of user A.
+--   7. Group isolation: user A's messages in Group 2 are completely independent of Group 1.
 -- ============================================================================
 
 BEGIN;
 
 -- ----------------------------------------------------------------------------
--- 1. Catalog & Privilege Verification
+-- 1. Catalog, Exact Index Definition & Privilege Verification
 -- ----------------------------------------------------------------------------
 DO $$
 DECLARE
-  v_idx_exists boolean;
+  v_index_def text;
+  v_expected_def text := 'CREATE INDEX idx_group_messages_group_sender_created ON public.group_messages USING btree (group_id, sender_user_id, created_at DESC)';
   v_prosecdef boolean;
+  v_anon_oid oid := to_regrole('anon');
+  v_auth_oid oid := to_regrole('authenticated');
   v_public_exec_count integer;
 BEGIN
-  -- Verify covering index exists
-  SELECT EXISTS (
-    SELECT 1
-    FROM pg_indexes
-    WHERE schemaname = 'public'
-      AND tablename = 'group_messages'
-      AND indexname = 'idx_group_messages_group_sender_created'
-  ) INTO v_idx_exists;
+  -- Explicitly verify that anon and authenticated roles exist (non-NULL OIDs)
+  IF v_anon_oid IS NULL THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: role ''anon'' does not exist in pg_roles';
+  END IF;
 
-  IF NOT v_idx_exists THEN
-    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: idx_group_messages_group_sender_created does not exist';
+  IF v_auth_oid IS NULL THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: role ''authenticated'' does not exist in pg_roles';
+  END IF;
+
+  -- Verify covering index exists, matches exact definition, and is valid / ready
+  SELECT pg_get_indexdef(c.oid)
+  INTO v_index_def
+  FROM pg_index i
+  JOIN pg_class c ON c.oid = i.indexrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+    AND c.relname = 'idx_group_messages_group_sender_created'
+    AND i.indisvalid
+    AND i.indisready;
+
+  IF v_index_def IS NULL THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: idx_group_messages_group_sender_created is missing, invalid, or not ready';
+  END IF;
+
+  IF btrim(regexp_replace(v_index_def, '\s+', ' ', 'g')) != btrim(regexp_replace(v_expected_def, '\s+', ' ', 'g')) THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: Index definition mismatch. Found: %, Expected: %', v_index_def, v_expected_def;
   END IF;
 
   -- Verify derive_group_message_sender is SECURITY INVOKER (prosecdef = false)
@@ -51,21 +72,27 @@ BEGIN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: derive_group_message_sender must be SECURITY INVOKER';
   END IF;
 
-  -- Verify execute privilege revoked from PUBLIC / anon / authenticated
+  -- Verify execute privilege revoked from PUBLIC (grantee OID 0), anon role OID, and authenticated role OID
+  -- using acldefault with object type code 'f' (function).
   SELECT count(*)
   INTO v_public_exec_count
   FROM pg_proc p
   JOIN pg_namespace n ON n.oid = p.pronamespace,
-       LATERAL pg_catalog.aclexplode(p.proacl) acl
+       LATERAL pg_catalog.aclexplode(COALESCE(p.proacl, acldefault('f'::char, p.proowner))) acl
   WHERE n.nspname = 'private'
     AND p.proname = 'derive_group_message_sender'
-    AND acl.grantee IN (0, 'public'::regrole, 'anon'::regrole, 'authenticated'::regrole);
+    AND acl.privilege_type = 'EXECUTE'
+    AND (
+      acl.grantee = 0                 -- PUBLIC (OID 0)
+      OR acl.grantee = v_anon_oid      -- anon role OID
+      OR acl.grantee = v_auth_oid      -- authenticated role OID
+    );
 
   IF v_public_exec_count > 0 THEN
-    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: unprivileged roles must NOT have EXECUTE on private.derive_group_message_sender()';
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: unprivileged roles (PUBLIC/anon/authenticated) must NOT have EXECUTE on private.derive_group_message_sender()';
   END IF;
 
-  RAISE NOTICE 'CHECK 1 & 2 PASSED: Catalog and privilege checks verified.';
+  RAISE NOTICE 'CHECK 1 & 2 PASSED: Catalog, exact index definition, and privilege checks verified with robust OID and acldefault(''f'') checks.';
 END;
 $$;
 

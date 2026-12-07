@@ -7,17 +7,19 @@
 --      to optimize rolling-window rate-limiting queries.
 --   2. Updates private.derive_group_message_sender() trigger function to enforce
 --      a rolling 1-minute rate limit (default 20 messages/minute per sender per group).
---   3. Serializes concurrent inserts for the same group and sender using transaction-
---      scoped advisory lock: pg_advisory_xact_lock(hashtext('chat_rate:' || group_id || ':' || uid)),
+--   3. Serializes concurrent inserts for the same group and sender using 64-bit
+--      transaction-scoped advisory lock: pg_advisory_xact_lock(hashtextextended('chat_rate:' || group_id || ':' || uid, 0)),
 --      preventing race conditions under multi-tab / automated bursts.
---   4. Obtains authoritative consistent timestamp via clock_timestamp() after acquiring
+--   4. Authoritatively derives sender identity and name snapshot after active membership validation.
+--   5. Obtains authoritative consistent timestamp via clock_timestamp() after acquiring
 --      the advisory lock for both message timestamp and rolling window cutoff.
---   5. Bypasses the rate limit check when NEW.client_nonce is already present for
+--   6. Bypasses the rate limit check when NEW.client_nonce is already present for
 --      the (group_id, sender_user_id), allowing the insert to reach the unique
 --      constraint (uq_group_messages_group_sender_nonce) and raise error code '23505'.
---   6. Employs standard PostgreSQL custom error code 'P0429' (mapped to HTTP 429 /
+--      This preserves idempotent retry recovery in chatService.ts without 429 false positives.
+--   7. Employs standard PostgreSQL custom error code 'P0429' (mapped to HTTP 429 /
 --      rate_limit failure in client chatService).
---   7. Preserves existing V1 immutability, RLS, and security invoker guarantees.
+--   8. Preserves existing V1 immutability, RLS, and security invoker guarantees.
 --
 -- Financial Isolation Guarantee:
 --   Does NOT modify rides, ride_shares, settlements, settlement_allocations,
@@ -72,6 +74,14 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
+  -- Authoritatively derive and stamp sender identity and name snapshot.
+  NEW.sender_user_id := v_uid;
+  NEW.sender_member_id := v_member.id;
+  NEW.sender_name_snapshot := COALESCE(
+    NULLIF(pg_catalog.btrim(v_member.display_name_override), ''),
+    pg_catalog.btrim(v_member.display_name)
+  );
+
   IF NEW.body IS NOT NULL THEN
     NEW.body := pg_catalog.btrim(NEW.body, E' \t\r\n');
   END IF;
@@ -80,10 +90,11 @@ BEGIN
   -- Concurrency-Safe Rate Limiting & Consistent Timestamping
   -- --------------------------------------------------------------------------
   -- 1. Serialize concurrent requests for this (group_id, sender_user_id) pair
-  --    within the transaction. The lock automatically releases on COMMIT or ROLLBACK.
+  --    within the transaction using 64-bit hashtextextended.
   PERFORM pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtext(
-      pg_catalog.concat('chat_rate:', NEW.group_id::text, ':', v_uid::text)
+    pg_catalog.hashtextextended(
+      pg_catalog.concat('chat_rate:', NEW.group_id::text, ':', v_uid::text),
+      0
     )
   );
 
@@ -129,4 +140,4 @@ REVOKE ALL ON FUNCTION private.derive_group_message_sender()
   FROM PUBLIC, anon, authenticated;
 
 COMMENT ON FUNCTION private.derive_group_message_sender() IS
-  'SECURITY INVOKER BEFORE INSERT trigger for public.group_messages. Enforces active sender derivation, advisory-locked 20 msg/min rate limiting with clock_timestamp(), idempotency bypass, and trimming.';
+  'SECURITY INVOKER BEFORE INSERT trigger for public.group_messages. Enforces active sender derivation, advisory-locked 64-bit hashtextextended rate limiting with clock_timestamp(), idempotency bypass, and trimming.';
