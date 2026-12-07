@@ -971,7 +971,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
   const rpc = async (
     fnName: string,
     args: Record<string, unknown> = {},
-  ): Promise<{ data: unknown; error: { message: string } | null }> => {
+  ): Promise<{ data: unknown; error: { message: string; code?: string } | null }> => {
     const state = loadState();
     const userId = state.currentUserId;
     if (!userId) {

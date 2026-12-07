@@ -489,18 +489,18 @@ export function GroupChatPanel({
           <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed">
             {message.body}
           </p>
-          <div
-            className={`mt-1 flex items-center gap-1.5 text-[11px] tabular-nums ${
-              isOwn
-                ? 'justify-end text-[var(--color-card-white)]/75'
-                : 'justify-start text-[var(--text-secondary)]'
-            }`}
-          >
-            {isOwn && <span className="sr-only">You, </span>}
-            {timeLabel && (
+          {timeLabel && (
+            <div
+              className={`mt-1 flex items-center gap-1.5 text-[11px] tabular-nums ${
+                isOwn
+                  ? 'justify-end text-[var(--color-card-white)]/75'
+                  : 'justify-start text-[var(--text-secondary)]'
+              }`}
+            >
+              {isOwn && <span className="sr-only">You, </span>}
               <time dateTime={message.createdAt}>{timeLabel}</time>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </li>
     );

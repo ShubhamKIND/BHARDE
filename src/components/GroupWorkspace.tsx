@@ -1517,7 +1517,7 @@ export function GroupWorkspace({
           aria-labelledby="group-tab-chat"
           className="space-y-3"
         >
-          <div className="flex items-baseline justify-between">
+          <div className="flex items-baseline justify-between gap-2">
             <h2 className="font-[var(--font-heading)] text-lg font-bold text-[var(--text-primary)]">
               Group chat
             </h2>
