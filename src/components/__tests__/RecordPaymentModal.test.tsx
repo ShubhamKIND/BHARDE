@@ -1,9 +1,36 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const {
+  mockIsNativePlatform,
+  mockGetPlatform,
+  mockCanOpenUrl,
+  mockOpenUrl,
+} = vi.hoisted(() => ({
+  mockIsNativePlatform: vi.fn(() => false),
+  mockGetPlatform: vi.fn(() => 'web'),
+  mockCanOpenUrl: vi.fn(),
+  mockOpenUrl: vi.fn(),
+}));
+
+vi.mock('@capacitor/core', () => ({
+  Capacitor: {
+    isNativePlatform: () => mockIsNativePlatform(),
+    getPlatform: () => mockGetPlatform(),
+  },
+}));
+
+vi.mock('@capacitor/app-launcher', () => ({
+  AppLauncher: {
+    canOpenUrl: (options: { url: string }) => mockCanOpenUrl(options),
+    openUrl: (options: { url: string }) => mockOpenUrl(options),
+  },
+}));
+
 import type { GroupMember } from '../../data/mockData';
 import * as paymentService from '../../lib/paymentDetailsService';
 import type { OutstandingDebtSummary } from '../../utils/projections';
@@ -542,5 +569,149 @@ describe('RecordPaymentModal — Recipient UPI & QR Data Flow Verification', () 
     // Pay via UPI button is not rendered; Submit Payment Report is rendered instead
     expect(screen.queryByRole('button', { name: /Pay via UPI/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Submit Payment Report/i })).toBeInTheDocument();
+  });
+});
+
+describe('RecordPaymentModal — UPI-1 Native Android Async Launch & Fallback', () => {
+  let user: ReturnType<typeof userEvent.setup>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockIsNativePlatform.mockReturnValue(true);
+    mockGetPlatform.mockReturnValue('android');
+    user = userEvent.setup();
+    vi.spyOn(paymentService, 'fetchCoMemberPaymentDetails').mockResolvedValue({
+      'user-creditor-id': {
+        userId: 'user-creditor-id',
+        upiId: 'pushpa@okhdfcbank',
+        upiQrPath: null,
+        qrSignedUrl: null,
+      },
+    });
+  });
+
+  afterEach(() => {
+    mockIsNativePlatform.mockReturnValue(false);
+    mockGetPlatform.mockReturnValue('web');
+  });
+
+  it('awaits native Android launch, transitions to return_prompt only on success, and never auto-submits on return', async () => {
+    let resolveOpen!: (value: { completed: boolean }) => void;
+    mockCanOpenUrl.mockResolvedValue({ value: true });
+    mockOpenUrl.mockImplementation(
+      () =>
+        new Promise<{ completed: boolean }>((resolve) => {
+          resolveOpen = resolve;
+        }),
+    );
+
+    const onSubmitMock = vi.fn();
+
+    render(
+      <RecordPaymentModal
+        groupId="grp-1"
+        groupName="Metro Commuters"
+        debt={mockDebt}
+        members={mockMembers}
+        onClose={vi.fn()}
+        onSubmit={onSubmitMock}
+      />,
+    );
+
+    const payBtn = await screen.findByRole('button', { name: /Pay ₹10 via UPI/i });
+    await user.click(payBtn);
+
+    // While launch is awaiting resolution, button is disabled and duplicate taps are blocked
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Opening UPI app/i })).toBeDisabled();
+    });
+    await user.click(screen.getByRole('button', { name: /Opening UPI app/i }));
+    expect(mockOpenUrl).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByText(/Did you successfully complete the UPI payment/i),
+    ).not.toBeInTheDocument();
+
+    // Resolve native openUrl -> transitions to return_prompt
+    resolveOpen({ completed: true });
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Did you successfully complete the UPI payment of ₹10 to Pushpa\?/i),
+      ).toBeInTheDocument();
+    });
+
+    // Returning to app (focus/visibilitychange) does NOT auto-submit payment report
+    fireEvent(window, new Event('focus'));
+    fireEvent(document, new Event('visibilitychange'));
+    expect(onSubmitMock).not.toHaveBeenCalled();
+  });
+
+  it('stays on payment form with actionable error and preserves manual/copy fallbacks when no UPI app exists', async () => {
+    mockCanOpenUrl.mockResolvedValue({ value: false });
+    const onSubmitMock = vi.fn();
+
+    render(
+      <RecordPaymentModal
+        groupId="grp-1"
+        groupName="Metro Commuters"
+        debt={mockDebt}
+        members={mockMembers}
+        onClose={vi.fn()}
+        onSubmit={onSubmitMock}
+      />,
+    );
+
+    const payBtn = await screen.findByRole('button', { name: /Pay ₹10 via UPI/i });
+    await user.click(payBtn);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/No compatible UPI app was found on this device/i),
+      ).toBeInTheDocument();
+    });
+
+    expect(mockOpenUrl).not.toHaveBeenCalled();
+    expect(onSubmitMock).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText(/Did you successfully complete the UPI payment/i),
+    ).not.toBeInTheDocument();
+
+    // Preserves Copy UPI ID, retry button, and manual Cash/UPI switch
+    expect(screen.getByRole('button', { name: /Copy/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Pay ₹10 via UPI/i })).toBeEnabled();
+    expect(
+      screen.getByText(/Need to record an offline or cash payment instead\?/i),
+    ).toBeInTheDocument();
+  });
+
+  it('stays on payment form and displays error if canOpenUrl succeeds but openUrl fails', async () => {
+    mockCanOpenUrl.mockResolvedValue({ value: true });
+    mockOpenUrl.mockResolvedValue({ completed: false });
+    const onSubmitMock = vi.fn();
+
+    render(
+      <RecordPaymentModal
+        groupId="grp-1"
+        groupName="Metro Commuters"
+        debt={mockDebt}
+        members={mockMembers}
+        onClose={vi.fn()}
+        onSubmit={onSubmitMock}
+      />,
+    );
+
+    const payBtn = await screen.findByRole('button', { name: /Pay ₹10 via UPI/i });
+    await user.click(payBtn);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Could not open a compatible UPI app/i),
+      ).toBeInTheDocument();
+    });
+
+    expect(onSubmitMock).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText(/Did you successfully complete the UPI payment/i),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Pay ₹10 via UPI/i })).toBeEnabled();
   });
 });

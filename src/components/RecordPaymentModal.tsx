@@ -7,7 +7,7 @@ import {
   fetchCoMemberPaymentDetails,
   type ReceiverPaymentDetails,
 } from '../lib/paymentDetailsService';
-import { buildUpiIntentUri, launchUpiIntentUri } from '../utils/upi';
+import { buildUpiIntentUri, launchUpiIntentUri, UpiLaunchError } from '../utils/upi';
 import { Modal } from './Modal';
 
 export interface ReportPaymentFormPayload {
@@ -29,7 +29,7 @@ export interface RecordPaymentModalProps {
   members?: ReadonlyArray<GroupMember>;
   mode?: PaymentModalMode;
   initialAmountPaise?: number;
-  onLaunchUpiUri?: (uri: string) => void;
+  onLaunchUpiUri?: (uri: string) => void | Promise<void>;
   onClose: () => void;
   onSubmit: (payload: ReportPaymentFormPayload) => void;
 }
@@ -80,6 +80,15 @@ export function RecordPaymentModal({
   // Flow step: 'form' | 'return_prompt'
   const [flowStep, setFlowStep] = useState<'form' | 'return_prompt'>('form');
   const hasSubmittedRef = useRef(false);
+  const isLaunchingUpiRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Recipient payment details (UPI ID & QR)
   const [receiverDetails, setReceiverDetails] = useState<ReceiverPaymentDetails | null>(null);
@@ -140,8 +149,8 @@ export function RecordPaymentModal({
     }
   };
 
-  const handleLaunchUpiIntent = () => {
-    if (isLaunchingUpi || hasSubmittedRef.current) {
+  const handleLaunchUpiIntent = async () => {
+    if (isLaunchingUpiRef.current || isLaunchingUpi || hasSubmittedRef.current) {
       return;
     }
     if (debt.availablePaise <= 0) {
@@ -176,26 +185,36 @@ export function RecordPaymentModal({
       return;
     }
 
+    isLaunchingUpiRef.current = true;
     setError('');
     setIsLaunchingUpi(true);
     setPaymentMethod('MANUAL_UPI');
 
     try {
       if (onLaunchUpiUri) {
-        onLaunchUpiUri(upiUri);
+        await onLaunchUpiUri(upiUri);
       } else {
-        launchUpiIntentUri(upiUri);
+        await launchUpiIntentUri(upiUri);
       }
-    } catch {
-      setIsLaunchingUpi(false);
-      setError(
-        'Could not open a compatible UPI app. Copy the UPI ID or scan the QR code to pay manually.',
-      );
-      return;
+      if (!isMountedRef.current) return;
+      setFlowStep('return_prompt');
+    } catch (err: unknown) {
+      if (!isMountedRef.current) return;
+      if (err instanceof UpiLaunchError) {
+        setError(err.message);
+      } else if (err instanceof Error && err.message.startsWith('Invalid UPI intent URI')) {
+        setError(err.message);
+      } else {
+        setError(
+          'Could not open a compatible UPI app. Copy the UPI ID or scan the QR code to pay manually.',
+        );
+      }
+    } finally {
+      isLaunchingUpiRef.current = false;
+      if (isMountedRef.current) {
+        setIsLaunchingUpi(false);
+      }
     }
-
-    setIsLaunchingUpi(false);
-    setFlowStep('return_prompt');
   };
 
   const handleSubmitForm = (event: FormEvent<HTMLFormElement>) => {
@@ -566,12 +585,14 @@ export function RecordPaymentModal({
                 <button
                   type="button"
                   disabled={isLaunchingUpi}
-                  onClick={handleLaunchUpiIntent}
+                  onClick={() => void handleLaunchUpiIntent()}
                   className="inline-flex min-h-12 items-center justify-center rounded-[var(--radius-button)] bg-[var(--color-ink-black)] px-5 py-2.5 text-sm font-semibold text-[var(--color-card-white)] hover:opacity-90 disabled:opacity-50"
                 >
-                  {parsedPaise > 0
-                    ? `Pay ${formatPaiseToInr(parsedPaise)} via UPI`
-                    : 'Pay via UPI'}
+                  {isLaunchingUpi
+                    ? 'Opening UPI app…'
+                    : parsedPaise > 0
+                      ? `Pay ${formatPaiseToInr(parsedPaise)} via UPI`
+                      : 'Pay via UPI'}
                 </button>
               ) : (
                 <button

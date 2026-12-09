@@ -1,7 +1,9 @@
+import { AppLauncher } from '@capacitor/app-launcher';
+import { Capacitor } from '@capacitor/core';
+
 /**
  * BHARDE V1 — UPI Validation, QR File Security & Intent URI Helpers
  *
- * Pure functions with zero network or storage dependencies.
  * All currency conversion uses integer paise arithmetic only.
  */
 
@@ -18,6 +20,23 @@ export type UpiIdValidationResult =
 export type QrFileValidationResult =
   | { readonly valid: true; readonly extension: AllowedQrExtension; readonly contentType: string }
   | { readonly valid: false; readonly error: string };
+
+export type UpiLaunchErrorCode = 'INVALID_URI' | 'NO_UPI_APP' | 'LAUNCH_FAILED';
+
+export class UpiLaunchError extends Error {
+  readonly code: UpiLaunchErrorCode;
+
+  constructor(code: UpiLaunchErrorCode, message: string) {
+    super(message);
+    this.name = 'UpiLaunchError';
+    this.code = code;
+  }
+}
+
+export interface UpiLaunchResult {
+  readonly launched: true;
+  readonly platform: 'android' | 'web';
+}
 
 const UPI_LOCAL_PART_RE = /^[a-z0-9._-]{2,64}$/;
 const UPI_HANDLE_RE = /^[a-z0-9][a-z0-9-]{0,33}[a-z0-9]$/;
@@ -204,11 +223,96 @@ export function buildUpiIntentUri({
 }
 
 /**
- * Launches an external UPI application via the standard `upi://pay` deep link.
+ * Validates that a UPI intent URI is a well-formed `upi://pay?...` link before dispatch.
  */
-export function launchUpiIntentUri(uri: string): void {
-  if (!uri.startsWith('upi://pay?')) {
-    throw new Error('Invalid UPI intent URI.');
+export function validateUpiIntentUri(uri: string): void {
+  if (typeof uri !== 'string' || !uri || uri !== uri.trim() || /[\s\r\n]/.test(uri)) {
+    throw new UpiLaunchError('INVALID_URI', 'Invalid UPI intent URI.');
   }
+  if (!uri.startsWith('upi://pay?') || uri.length <= 'upi://pay?'.length) {
+    throw new UpiLaunchError('INVALID_URI', 'Invalid UPI intent URI.');
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(uri);
+  } catch {
+    throw new UpiLaunchError('INVALID_URI', 'Invalid UPI intent URI.');
+  }
+
+  if (parsed.protocol !== 'upi:' || parsed.hostname !== 'pay') {
+    throw new UpiLaunchError('INVALID_URI', 'Invalid UPI intent URI.');
+  }
+
+  const payeeAddress = parsed.searchParams.get('pa');
+  if (!payeeAddress || !validateUpiId(payeeAddress).valid) {
+    throw new UpiLaunchError('INVALID_URI', 'Invalid UPI intent URI: missing or invalid payee UPI ID.');
+  }
+
+  const currency = parsed.searchParams.get('cu');
+  if (currency !== null && currency !== 'INR') {
+    throw new UpiLaunchError('INVALID_URI', 'Invalid UPI intent URI: unsupported currency.');
+  }
+
+  const amount = parsed.searchParams.get('am');
+  if (amount !== null && (!/^\d+(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0)) {
+    throw new UpiLaunchError('INVALID_URI', 'Invalid UPI intent URI: invalid payment amount.');
+  }
+}
+
+function isNativeAndroidPlatform(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+async function launchAndroidUpiIntent(uri: string): Promise<UpiLaunchResult> {
+  let canOpenResult: { value: boolean };
+  try {
+    canOpenResult = await AppLauncher.canOpenUrl({ url: uri });
+  } catch {
+    throw new UpiLaunchError(
+      'LAUNCH_FAILED',
+      'Could not open a compatible UPI app. Copy the UPI ID or scan the QR code to pay manually.',
+    );
+  }
+
+  if (!canOpenResult?.value) {
+    throw new UpiLaunchError(
+      'NO_UPI_APP',
+      'No compatible UPI app was found on this device. Copy the UPI ID or scan the QR code to pay manually, or record the payment below.',
+    );
+  }
+
+  let openResult: { completed: boolean };
+  try {
+    openResult = await AppLauncher.openUrl({ url: uri });
+  } catch {
+    throw new UpiLaunchError(
+      'LAUNCH_FAILED',
+      'Could not open a compatible UPI app. Copy the UPI ID or scan the QR code to pay manually.',
+    );
+  }
+
+  if (openResult?.completed !== true) {
+    throw new UpiLaunchError(
+      'LAUNCH_FAILED',
+      'Could not open a compatible UPI app. Copy the UPI ID or scan the QR code to pay manually.',
+    );
+  }
+
+  return { launched: true, platform: 'android' };
+}
+
+/**
+ * Launches an external UPI application via Android AppLauncher on native Android,
+ * while preserving `window.location.assign` on ordinary web browsers.
+ */
+export async function launchUpiIntentUri(uri: string): Promise<UpiLaunchResult> {
+  validateUpiIntentUri(uri);
+
+  if (isNativeAndroidPlatform()) {
+    return launchAndroidUpiIntent(uri);
+  }
+
   window.location.assign(uri);
+  return { launched: true, platform: 'web' };
 }
