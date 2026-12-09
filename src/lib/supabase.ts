@@ -80,6 +80,7 @@ export function createSupabaseClient(
 
   return createClient<Database>(resolvedConfig.url, resolvedConfig.anonKey, {
     auth: {
+      flowType: 'pkce',
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,

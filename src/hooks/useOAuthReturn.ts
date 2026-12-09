@@ -18,11 +18,22 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
+import { App } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
 import { supabase } from '../lib/supabase';
+
+export const NATIVE_OAUTH_CALLBACK_URL = 'com.bharde.app://auth/callback';
+export const OAUTH_LINK_UPDATED_EVENT = 'bharde:oauth-link-updated';
+const OAUTH_ATTEMPT_STARTED_EVENT = 'bharde:oauth-attempt-started';
 
 const PENDING_LINK_STORAGE_KEY = 'bharde_pending_google_link';
 const PENDING_SIGNIN_STORAGE_KEY = 'bharde_pending_google_signin';
 const PENDING_LINK_TTL_MS = 15 * 60 * 1000; // 15 minutes
+
+export function isNativeAndroidPlatform(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
 
 const OAUTH_SEARCH_KEYS = [
   'error',
@@ -75,22 +86,39 @@ export interface UseOAuthReturnResult {
   readonly dismissNotice: () => void;
 }
 
-/** Persists a marker in sessionStorage before signInWithOAuth({ provider: 'google' }). */
+/** Persists a marker before signInWithOAuth({ provider: 'google' }). */
 export function markPendingGoogleSignIn(): void {
+  const serialized = JSON.stringify({
+    startedAt: Date.now(),
+  } satisfies PendingGoogleSignIn);
   try {
-    const payload: PendingGoogleSignIn = {
-      startedAt: Date.now(),
-    };
-    window.sessionStorage.setItem(PENDING_SIGNIN_STORAGE_KEY, JSON.stringify(payload));
+    window.sessionStorage.setItem(PENDING_SIGNIN_STORAGE_KEY, serialized);
   } catch {
     // Ignore storage errors (e.g. private browsing restrictions)
   }
+  if (isNativeAndroidPlatform()) {
+    try {
+      window.localStorage.setItem(PENDING_SIGNIN_STORAGE_KEY, serialized);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  try {
+    window.dispatchEvent(new Event(OAUTH_ATTEMPT_STARTED_EVENT));
+  } catch {
+    // Ignore event dispatch errors
+  }
 }
 
-/** Clears any pending Google sign-in marker from sessionStorage. */
+/** Clears any pending Google sign-in marker from storage. */
 export function clearPendingGoogleSignIn(): void {
   try {
     window.sessionStorage.removeItem(PENDING_SIGNIN_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    window.localStorage.removeItem(PENDING_SIGNIN_STORAGE_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -99,7 +127,11 @@ export function clearPendingGoogleSignIn(): void {
 /** Reads and validates a pending Google sign-in marker without removing it. */
 function readPendingGoogleSignIn(): PendingGoogleSignIn | null {
   try {
-    const raw = window.sessionStorage.getItem(PENDING_SIGNIN_STORAGE_KEY);
+    const raw =
+      window.sessionStorage.getItem(PENDING_SIGNIN_STORAGE_KEY) ??
+      (isNativeAndroidPlatform()
+        ? window.localStorage.getItem(PENDING_SIGNIN_STORAGE_KEY)
+        : null);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PendingGoogleSignIn>;
     if (typeof parsed.startedAt !== 'number') {
@@ -116,23 +148,40 @@ function readPendingGoogleSignIn(): PendingGoogleSignIn | null {
   }
 }
 
-/** Persists the pre-redirect phone user ID in sessionStorage before linkIdentity(). */
+/** Persists the pre-redirect user ID before linkIdentity(). */
 export function markPendingGoogleLink(userId: string): void {
+  const serialized = JSON.stringify({
+    expectedUserId: userId,
+    startedAt: Date.now(),
+  } satisfies PendingGoogleLink);
   try {
-    const payload: PendingGoogleLink = {
-      expectedUserId: userId,
-      startedAt: Date.now(),
-    };
-    window.sessionStorage.setItem(PENDING_LINK_STORAGE_KEY, JSON.stringify(payload));
+    window.sessionStorage.setItem(PENDING_LINK_STORAGE_KEY, serialized);
   } catch {
     // Ignore storage errors (e.g. private browsing restrictions)
   }
+  if (isNativeAndroidPlatform()) {
+    try {
+      window.localStorage.setItem(PENDING_LINK_STORAGE_KEY, serialized);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+  try {
+    window.dispatchEvent(new Event(OAUTH_ATTEMPT_STARTED_EVENT));
+  } catch {
+    // Ignore event dispatch errors
+  }
 }
 
-/** Clears any pending Google link marker from sessionStorage. */
+/** Clears any pending Google link marker from storage. */
 export function clearPendingGoogleLink(): void {
   try {
     window.sessionStorage.removeItem(PENDING_LINK_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  try {
+    window.localStorage.removeItem(PENDING_LINK_STORAGE_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -141,7 +190,11 @@ export function clearPendingGoogleLink(): void {
 /** Reads and validates a pending Google link marker without removing it. */
 function readPendingGoogleLink(): PendingGoogleLink | null {
   try {
-    const raw = window.sessionStorage.getItem(PENDING_LINK_STORAGE_KEY);
+    const raw =
+      window.sessionStorage.getItem(PENDING_LINK_STORAGE_KEY) ??
+      (isNativeAndroidPlatform()
+        ? window.localStorage.getItem(PENDING_LINK_STORAGE_KEY)
+        : null);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PendingGoogleLink>;
     if (
@@ -164,20 +217,23 @@ function readPendingGoogleLink(): PendingGoogleLink | null {
 }
 
 interface ParsedOAuthUrlParams {
+  readonly code: string | null;
   readonly error: string | null;
   readonly errorDescription: string | null;
   readonly errorCode: string | null;
   readonly hasOAuthParams: boolean;
 }
 
-/** Extracts OAuth parameters from both query string and URL hash (implicit or PKCE). */
-function parseOAuthUrlParams(): ParsedOAuthUrlParams {
-  const searchParams = new URLSearchParams(window.location.search);
-  const rawHash = window.location.hash.startsWith('#')
-    ? window.location.hash.slice(1)
-    : window.location.hash;
+/** Extracts OAuth parameters from query string and URL hash (implicit or PKCE). */
+function parseOAuthUrlParams(
+  search: string = window.location.search,
+  hash: string = window.location.hash,
+): ParsedOAuthUrlParams {
+  const searchParams = new URLSearchParams(search);
+  const rawHash = hash.startsWith('#') ? hash.slice(1) : hash;
   const hashParams = rawHash.includes('=') ? new URLSearchParams(rawHash) : null;
 
+  const code = searchParams.get('code');
   const error = searchParams.get('error') ?? hashParams?.get('error') ?? null;
   const errorDescription =
     searchParams.get('error_description') ?? hashParams?.get('error_description') ?? null;
@@ -189,11 +245,25 @@ function parseOAuthUrlParams(): ParsedOAuthUrlParams {
     : false;
 
   return {
+    code,
     error,
     errorDescription,
     errorCode,
     hasOAuthParams: hasSearchOAuth || hasHashOAuth,
   };
+}
+
+function isNativeOAuthCallbackUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.protocol === 'com.bharde.app:' &&
+      parsed.hostname.toLowerCase() === 'auth' &&
+      parsed.pathname.replace(/\/+$/, '') === '/callback'
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -290,12 +360,296 @@ export function useOAuthReturn({
 }: UseOAuthReturnOptions): UseOAuthReturnResult {
   const [notice, setNotice] = useState<OAuthReturnNotice | null>(null);
   const processedRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const isAuthLoadingRef = useRef(isAuthLoading);
+  const currentUserIdRef = useRef(currentUserId);
+  const handledCodesRef = useRef<Set<string>>(new Set());
+  const handledErrorUrlsRef = useRef<Set<string>>(new Set());
+  const inFlightCallbackUrlsRef = useRef<Set<string>>(new Set());
+  const queuedNativeUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    isAuthLoadingRef.current = isAuthLoading;
+    currentUserIdRef.current = currentUserId;
+  }, [isAuthLoading, currentUserId]);
 
   const dismissNotice = useCallback(() => {
     setNotice(null);
   }, []);
 
+  const processNativeCallbackUrl = useCallback(async (rawUrl: string) => {
+    if (!isNativeOAuthCallbackUrl(rawUrl)) {
+      return;
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return;
+    }
+
+    const urlParams = parseOAuthUrlParams(parsed.search, parsed.hash);
+    if (inFlightCallbackUrlsRef.current.has(rawUrl)) {
+      return;
+    }
+    if (urlParams.code) {
+      if (handledCodesRef.current.has(urlParams.code)) {
+        return;
+      }
+      handledCodesRef.current.add(urlParams.code);
+    } else {
+      if (handledErrorUrlsRef.current.has(rawUrl)) {
+        return;
+      }
+      handledErrorUrlsRef.current.add(rawUrl);
+    }
+
+    inFlightCallbackUrlsRef.current.add(rawUrl);
+
+    const pendingLink = readPendingGoogleLink();
+    const pendingSignIn = readPendingGoogleSignIn();
+    clearPendingGoogleLink();
+    clearPendingGoogleSignIn();
+
+    const activeUserId = currentUserIdRef.current;
+    const isSignInFlow = !pendingLink && (Boolean(pendingSignIn) || !activeUserId);
+    const hasOAuthError = Boolean(
+      urlParams.error || urlParams.errorDescription || urlParams.errorCode,
+    );
+
+    try {
+      if (hasOAuthError) {
+        const message = isSignInFlow
+          ? mapOAuthSignInErrorMessage(
+              urlParams.error,
+              urlParams.errorDescription,
+              urlParams.errorCode,
+            )
+          : mapOAuthLinkErrorMessage(
+              urlParams.error,
+              urlParams.errorDescription,
+              urlParams.errorCode,
+            );
+        if (isMountedRef.current) {
+          setNotice({ type: 'error', message });
+        }
+        return;
+      }
+
+      if (!urlParams.code) {
+        if (isMountedRef.current && (pendingSignIn || pendingLink)) {
+          setNotice({
+            type: 'error',
+            message: isSignInFlow
+              ? 'Could not complete Google sign-in. Please try again.'
+              : 'Could not verify linked Google account. Please check your Profile tab.',
+          });
+        }
+        return;
+      }
+
+      const { data, error: exchangeError } = await supabase.auth.exchangeCodeForSession(
+        urlParams.code,
+      );
+
+      if (exchangeError) {
+        const message = isSignInFlow
+          ? mapOAuthSignInErrorMessage(
+              exchangeError.code ?? null,
+              exchangeError.message ?? null,
+              exchangeError.code ?? null,
+            )
+          : mapOAuthLinkErrorMessage(
+              exchangeError.code ?? null,
+              exchangeError.message ?? null,
+              exchangeError.code ?? null,
+            );
+        if (isMountedRef.current) {
+          setNotice({ type: 'error', message });
+        }
+        return;
+      }
+
+      if (isSignInFlow) {
+        if (!data?.session) {
+          if (isMountedRef.current) {
+            setNotice({
+              type: 'error',
+              message: 'Could not complete Google sign-in. Please try again.',
+            });
+          }
+          return;
+        }
+        if (isMountedRef.current) {
+          setNotice(null);
+        }
+        return;
+      }
+
+      const returnedUserId =
+        data?.user?.id ?? data?.session?.user?.id ?? currentUserIdRef.current;
+      if (!returnedUserId) {
+        if (isMountedRef.current) {
+          setNotice({
+            type: 'error',
+            message:
+              'Your session expired during Google account linking. Please sign in again.',
+          });
+        }
+        return;
+      }
+
+      if (pendingLink && pendingLink.expectedUserId !== returnedUserId) {
+        if (isMountedRef.current) {
+          setNotice({
+            type: 'error',
+            message:
+              'Identity verification failed: the returned session does not match your account. ' +
+              'No accounts were merged.',
+          });
+        }
+        return;
+      }
+
+      const { data: identitiesData, error: identitiesError } =
+        await supabase.auth.getUserIdentities();
+
+      if (identitiesError) {
+        if (isMountedRef.current) {
+          setNotice({
+            type: 'error',
+            message: 'Could not verify linked Google account. Please check your Profile tab.',
+          });
+        }
+        return;
+      }
+
+      const hasGoogle = (identitiesData?.identities ?? []).some(
+        (id) => id.provider === 'google',
+      );
+      if (!hasGoogle) {
+        if (isMountedRef.current) {
+          setNotice({
+            type: 'error',
+            message: 'Google account was not linked. Please try again from your Profile.',
+          });
+        }
+        return;
+      }
+
+      try {
+        window.dispatchEvent(new CustomEvent(OAUTH_LINK_UPDATED_EVENT));
+      } catch {
+        // Ignore event dispatch errors
+      }
+      if (isMountedRef.current) {
+        setNotice({
+          type: 'success',
+          message: 'Google account linked successfully.',
+        });
+      }
+    } catch {
+      if (isMountedRef.current) {
+        setNotice({
+          type: 'error',
+          message: isSignInFlow
+            ? 'Google sign-in failed. Please try again.'
+            : 'Could not link Google account. Please try again.',
+        });
+      }
+    } finally {
+      inFlightCallbackUrlsRef.current.delete(rawUrl);
+      try {
+        await Browser.close();
+      } catch {
+        // Ignore if browser tab is already closed
+      }
+    }
+  }, []);
+
   useEffect(() => {
+    if (!isNativeAndroidPlatform()) {
+      return;
+    }
+
+    let cancelled = false;
+    let urlListenerHandle: PluginListenerHandle | null = null;
+
+    const handleAttemptStarted = () => {
+      handledErrorUrlsRef.current.clear();
+    };
+    window.addEventListener(OAUTH_ATTEMPT_STARTED_EVENT, handleAttemptStarted);
+
+    const dispatchNativeUrl = (url: string) => {
+      if (cancelled || !isNativeOAuthCallbackUrl(url)) {
+        return;
+      }
+      if (isAuthLoadingRef.current) {
+        queuedNativeUrlRef.current = url;
+        return;
+      }
+      void processNativeCallbackUrl(url);
+    };
+
+    void App.addListener('appUrlOpen', (event) => {
+      dispatchNativeUrl(event.url);
+    })
+      .then((handle) => {
+        if (cancelled) {
+          void handle.remove();
+          return;
+        }
+        urlListenerHandle = handle;
+      })
+      .catch(() => {
+        // Ignore listener registration errors
+      });
+
+    void App.getLaunchUrl()
+      .then((launch) => {
+        if (launch?.url) {
+          dispatchNativeUrl(launch.url);
+        }
+      })
+      .catch(() => {
+        // Ignore launch URL read errors
+      });
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener(OAUTH_ATTEMPT_STARTED_EVENT, handleAttemptStarted);
+      if (urlListenerHandle) {
+        void urlListenerHandle.remove();
+        urlListenerHandle = null;
+      }
+    };
+  }, [processNativeCallbackUrl]);
+
+  useEffect(() => {
+    if (!isNativeAndroidPlatform() || isAuthLoading) {
+      return;
+    }
+    const queuedUrl = queuedNativeUrlRef.current;
+    if (!queuedUrl) {
+      return;
+    }
+    queuedNativeUrlRef.current = null;
+    void processNativeCallbackUrl(queuedUrl);
+  }, [isAuthLoading, processNativeCallbackUrl]);
+
+  useEffect(() => {
+    // Web OAuth return handling only; native Android callbacks arrive via appUrlOpen / getLaunchUrl.
+    if (isNativeAndroidPlatform()) {
+      return;
+    }
     // Wait until Supabase detectSessionInUrl + AuthContext getSession() finish
     if (isAuthLoading || processedRef.current) {
       return;
@@ -563,7 +917,9 @@ function parseHttpOrigin(rawUrl: string | undefined): URL | null {
  * Builds the redirectTo URL for OAuth signInWithOAuth and linkIdentity.
  *
  * Safeguards:
- * - Reads import.meta.env.VITE_PUBLIC_APP_URL and validates it as a clean HTTP(S) origin.
+ * - On native Capacitor Android, returns the exact custom deep-link callback URI
+ *   (`com.bharde.app://auth/callback`) so Chrome Custom Tabs returns to the app.
+ * - On web, reads import.meta.env.VITE_PUBLIC_APP_URL and validates it as a clean HTTP(S) origin.
  * - Rejects malformed non-empty VITE_PUBLIC_APP_URL overrides instead of silently falling back.
  * - Rejects a localhost VITE_PUBLIC_APP_URL override whenever the app is running
  *   on a non-localhost origin so production/preview logins never bounce to localhost.
@@ -571,6 +927,10 @@ function parseHttpOrigin(rawUrl: string | undefined): URL | null {
  * - Preserves localhost only when intentionally running on localhost for local development.
  */
 export function buildOAuthRedirectUrl(): string {
+  if (isNativeAndroidPlatform()) {
+    return NATIVE_OAUTH_CALLBACK_URL;
+  }
+
   const locationOrigin = parseHttpOrigin(window.location.origin);
   const rawConfiguredUrl = import.meta.env.VITE_PUBLIC_APP_URL?.trim();
 

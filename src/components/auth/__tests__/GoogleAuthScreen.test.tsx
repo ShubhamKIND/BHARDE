@@ -19,6 +19,32 @@ import { GoogleAuthScreen } from '../GoogleAuthScreen';
 
 const mockSignInWithOAuth = vi.fn();
 const mockSetSession = vi.fn();
+const mockIsNativePlatform = vi.fn(() => false);
+const mockGetPlatform = vi.fn(() => 'web');
+const mockBrowserOpen = vi.fn();
+const mockBrowserRemove = vi.fn().mockResolvedValue(undefined);
+let registeredBrowserFinishedListener: (() => void) | null = null;
+const mockBrowserAddListener = vi.fn(
+  async (_eventName: string, listener: () => void) => {
+    registeredBrowserFinishedListener = listener;
+    return { remove: mockBrowserRemove };
+  },
+);
+
+vi.mock('@capacitor/core', () => ({
+  Capacitor: {
+    isNativePlatform: () => mockIsNativePlatform(),
+    getPlatform: () => mockGetPlatform(),
+  },
+}));
+
+vi.mock('@capacitor/browser', () => ({
+  Browser: {
+    open: (opts: { url: string }) => mockBrowserOpen(opts),
+    addListener: (eventName: string, listener: () => void) =>
+      mockBrowserAddListener(eventName, listener),
+  },
+}));
 
 vi.mock('../../../lib/supabase', () => ({
   supabase: {
@@ -40,6 +66,11 @@ function clickGoogleSignIn() {
 describe('GoogleAuthScreen', () => {
   beforeEach(() => {
     window.sessionStorage.clear();
+    window.localStorage.clear();
+    mockIsNativePlatform.mockReturnValue(false);
+    mockGetPlatform.mockReturnValue('web');
+    mockBrowserOpen.mockResolvedValue(undefined);
+    registeredBrowserFinishedListener = null;
   });
 
   afterEach(() => {
@@ -423,6 +454,73 @@ describe('GoogleAuthScreen', () => {
         { timeout: 1500 },
       );
       expect(window.sessionStorage.getItem('bharde_pending_google_signin')).toBeNull();
+    });
+  });
+
+  describe('on native Capacitor Android', () => {
+    beforeEach(() => {
+      mockIsNativePlatform.mockReturnValue(true);
+      mockGetPlatform.mockReturnValue('android');
+    });
+
+    it('uses skipBrowserRedirect with native callback URI and opens Browser.open', async () => {
+      const oauthUrl = 'https://kofhqrljewzcplsmetdn.supabase.co/auth/v1/authorize?provider=google';
+      mockSignInWithOAuth.mockResolvedValue({
+        data: { provider: 'google', url: oauthUrl },
+        error: null,
+      });
+
+      render(<GoogleAuthScreen />);
+      clickGoogleSignIn();
+
+      await waitFor(() => {
+        expect(mockSignInWithOAuth).toHaveBeenCalledWith({
+          provider: 'google',
+          options: {
+            redirectTo: 'com.bharde.app://auth/callback',
+            skipBrowserRedirect: true,
+          },
+        });
+        expect(mockBrowserOpen).toHaveBeenCalledWith({ url: oauthUrl });
+      });
+    });
+
+    it('rejects non-http(s) authorization URLs before calling Browser.open', async () => {
+      mockSignInWithOAuth.mockResolvedValue({
+        data: { provider: 'google', url: 'javascript:alert(1)' },
+        error: null,
+      });
+
+      render(<GoogleAuthScreen />);
+      clickGoogleSignIn();
+
+      await waitFor(() => {
+        expect(screen.getByRole('alert')).toHaveTextContent(/invalid oauth redirect url/i);
+      });
+      expect(mockBrowserOpen).not.toHaveBeenCalled();
+    });
+
+    it('resets loading state when native browser is dismissed via browserFinished', async () => {
+      const oauthUrl = 'https://kofhqrljewzcplsmetdn.supabase.co/auth/v1/authorize?provider=google';
+      mockSignInWithOAuth.mockResolvedValue({
+        data: { provider: 'google', url: oauthUrl },
+        error: null,
+      });
+
+      render(<GoogleAuthScreen />);
+      clickGoogleSignIn();
+
+      await waitFor(() => {
+        expect(mockBrowserOpen).toHaveBeenCalledWith({ url: oauthUrl });
+        expect(screen.getByText(/redirecting to google/i)).toBeInTheDocument();
+      });
+
+      registeredBrowserFinishedListener?.();
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /continue with google/i })).toBeEnabled();
+      });
+      expect(mockBrowserRemove).toHaveBeenCalledTimes(1);
     });
   });
 });

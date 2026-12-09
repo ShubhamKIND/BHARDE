@@ -29,17 +29,54 @@ import {
   clearPendingGoogleSignIn,
   markPendingGoogleLink,
   markPendingGoogleSignIn,
+  NATIVE_OAUTH_CALLBACK_URL,
+  OAUTH_LINK_UPDATED_EVENT,
   useOAuthReturn,
 } from '../useOAuthReturn';
 
 const mockGetUserIdentities = vi.fn();
 const mockGetSession = vi.fn();
+const mockExchangeCodeForSession = vi.fn();
+const mockIsNativePlatform = vi.fn(() => false);
+const mockGetPlatform = vi.fn(() => 'web');
+const mockAppGetLaunchUrl = vi.fn();
+const mockBrowserClose = vi.fn();
+const mockRemoveListener = vi.fn().mockResolvedValue(undefined);
+let registeredAppUrlOpenListener: ((event: { url: string }) => void) | null = null;
+const mockAppAddListener = vi.fn(
+  async (_eventName: string, listener: (event: { url: string }) => void) => {
+    registeredAppUrlOpenListener = listener;
+    return { remove: mockRemoveListener };
+  },
+);
+
+vi.mock('@capacitor/core', () => ({
+  Capacitor: {
+    isNativePlatform: () => mockIsNativePlatform(),
+    getPlatform: () => mockGetPlatform(),
+  },
+}));
+
+vi.mock('@capacitor/app', () => ({
+  App: {
+    addListener: (eventName: string, listener: (event: { url: string }) => void) =>
+      mockAppAddListener(eventName, listener),
+    getLaunchUrl: () => mockAppGetLaunchUrl(),
+  },
+}));
+
+vi.mock('@capacitor/browser', () => ({
+  Browser: {
+    close: () => mockBrowserClose(),
+  },
+}));
 
 vi.mock('../../lib/supabase', () => ({
   supabase: {
     auth: {
       getUserIdentities: (...args: unknown[]) => mockGetUserIdentities(...args),
       getSession: (...args: unknown[]) => mockGetSession(...args),
+      exchangeCodeForSession: (...args: unknown[]) => mockExchangeCodeForSession(...args),
     },
   },
 }));
@@ -59,7 +96,13 @@ describe('useOAuthReturn', () => {
     stubbedHash = '';
     capturedReplaceStateUrls.length = 0;
     window.sessionStorage.clear();
+    window.localStorage.clear();
     vi.clearAllMocks();
+    mockIsNativePlatform.mockReturnValue(false);
+    mockGetPlatform.mockReturnValue('web');
+    mockAppGetLaunchUrl.mockResolvedValue(undefined);
+    mockBrowserClose.mockResolvedValue(undefined);
+    registeredAppUrlOpenListener = null;
 
     vi.stubGlobal('location', {
       ...window.location,
@@ -629,6 +672,207 @@ describe('useOAuthReturn', () => {
       });
 
       expect(() => buildOAuthRedirectUrl()).toThrow(/invalid vite_public_app_url/i);
+    });
+
+    it('returns com.bharde.app://auth/callback on native Capacitor Android even when VITE_PUBLIC_APP_URL is set', () => {
+      mockIsNativePlatform.mockReturnValue(true);
+      mockGetPlatform.mockReturnValue('android');
+      vi.stubEnv('VITE_PUBLIC_APP_URL', 'https://bharde.ai.studio');
+
+      expect(buildOAuthRedirectUrl()).toBe(NATIVE_OAUTH_CALLBACK_URL);
+    });
+  });
+
+  describe('native Capacitor Android OAuth', () => {
+    beforeEach(() => {
+      mockIsNativePlatform.mockReturnValue(true);
+      mockGetPlatform.mockReturnValue('android');
+    });
+
+    it('exchanges PKCE code from appUrlOpen, closes browser, and clears pending sign-in marker', async () => {
+      markPendingGoogleSignIn();
+      mockExchangeCodeForSession.mockResolvedValue({
+        data: { session: { access_token: 'at', refresh_token: 'rt', user: { id: 'usr-1' } }, user: { id: 'usr-1' } },
+        error: null,
+      });
+
+      const { result, unmount } = renderHook(() =>
+        useOAuthReturn({ isAuthLoading: false, currentUserId: null }),
+      );
+
+      await waitFor(() => {
+        expect(mockAppAddListener).toHaveBeenCalledWith('appUrlOpen', expect.any(Function));
+      });
+
+      await act(async () => {
+        registeredAppUrlOpenListener?.({
+          url: 'com.bharde.app://auth/callback?code=pkce-native-123&state=xyz',
+        });
+      });
+
+      await waitFor(() => {
+        expect(mockExchangeCodeForSession).toHaveBeenCalledWith('pkce-native-123');
+        expect(mockBrowserClose).toHaveBeenCalledTimes(1);
+      });
+      expect(result.current.notice).toBeNull();
+      expect(window.sessionStorage.getItem('bharde_pending_google_signin')).toBeNull();
+      expect(window.localStorage.getItem('bharde_pending_google_signin')).toBeNull();
+
+      unmount();
+      expect(mockRemoveListener).toHaveBeenCalledTimes(1);
+    });
+
+    it('handles cold-start callback URLs via App.getLaunchUrl() after auth loading finishes', async () => {
+      markPendingGoogleSignIn();
+      mockAppGetLaunchUrl.mockResolvedValue({
+        url: 'com.bharde.app://auth/callback?code=cold-start-code',
+      });
+      mockExchangeCodeForSession.mockResolvedValue({
+        data: { session: { user: { id: 'usr-cold' } }, user: { id: 'usr-cold' } },
+        error: null,
+      });
+
+      const { rerender } = renderHook(
+        ({ isAuthLoading }: { isAuthLoading: boolean }) =>
+          useOAuthReturn({ isAuthLoading, currentUserId: null }),
+        { initialProps: { isAuthLoading: true } },
+      );
+
+      await waitFor(() => {
+        expect(mockAppGetLaunchUrl).toHaveBeenCalledTimes(1);
+      });
+      expect(mockExchangeCodeForSession).not.toHaveBeenCalled();
+
+      rerender({ isAuthLoading: false });
+
+      await waitFor(() => {
+        expect(mockExchangeCodeForSession).toHaveBeenCalledWith('cold-start-code');
+        expect(mockBrowserClose).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('prevents duplicate callback exchanges for the same PKCE code', async () => {
+      markPendingGoogleSignIn();
+      mockAppGetLaunchUrl.mockResolvedValue({
+        url: 'com.bharde.app://auth/callback?code=dup-code-1',
+      });
+      mockExchangeCodeForSession.mockResolvedValue({
+        data: { session: { user: { id: 'usr-1' } }, user: { id: 'usr-1' } },
+        error: null,
+      });
+
+      renderHook(() => useOAuthReturn({ isAuthLoading: false, currentUserId: null }));
+
+      await waitFor(() => {
+        expect(mockExchangeCodeForSession).toHaveBeenCalledTimes(1);
+      });
+
+      await act(async () => {
+        registeredAppUrlOpenListener?.({
+          url: 'com.bharde.app://auth/callback?code=dup-code-1',
+        });
+      });
+
+      expect(mockExchangeCodeForSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('handles OAuth error callbacks on native Android without calling exchangeCodeForSession', async () => {
+      markPendingGoogleSignIn();
+
+      const { result } = renderHook(() =>
+        useOAuthReturn({ isAuthLoading: false, currentUserId: null }),
+      );
+
+      await waitFor(() => {
+        expect(registeredAppUrlOpenListener).not.toBeNull();
+      });
+
+      await act(async () => {
+        registeredAppUrlOpenListener?.({
+          url: 'com.bharde.app://auth/callback?error=access_denied&error_description=User+cancelled',
+        });
+      });
+
+      await waitFor(() => {
+        expect(result.current.notice).toEqual({
+          type: 'error',
+          message: 'Google sign-in was cancelled.',
+        });
+      });
+      expect(mockExchangeCodeForSession).not.toHaveBeenCalled();
+      expect(mockBrowserClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('verifies expected user and Google identity on native Google account linking callback', async () => {
+      markPendingGoogleLink('usr-link-1');
+      mockExchangeCodeForSession.mockResolvedValue({
+        data: { session: { user: { id: 'usr-link-1' } }, user: { id: 'usr-link-1' } },
+        error: null,
+      });
+      mockGetUserIdentities.mockResolvedValue({
+        data: { identities: [{ provider: 'phone' }, { provider: 'google' }] },
+        error: null,
+      });
+      const eventSpy = vi.fn();
+      window.addEventListener(OAUTH_LINK_UPDATED_EVENT, eventSpy);
+
+      try {
+        const { result } = renderHook(() =>
+          useOAuthReturn({ isAuthLoading: false, currentUserId: 'usr-link-1' }),
+        );
+
+        await waitFor(() => {
+          expect(registeredAppUrlOpenListener).not.toBeNull();
+        });
+
+        await act(async () => {
+          registeredAppUrlOpenListener?.({
+            url: 'com.bharde.app://auth/callback?code=link-code-1',
+          });
+        });
+
+        await waitFor(() => {
+          expect(result.current.notice).toEqual({
+            type: 'success',
+            message: 'Google account linked successfully.',
+          });
+        });
+        expect(mockExchangeCodeForSession).toHaveBeenCalledWith('link-code-1');
+        expect(mockGetUserIdentities).toHaveBeenCalledTimes(1);
+        expect(eventSpy).toHaveBeenCalledTimes(1);
+        expect(mockBrowserClose).toHaveBeenCalledTimes(1);
+      } finally {
+        window.removeEventListener(OAUTH_LINK_UPDATED_EVENT, eventSpy);
+      }
+    });
+
+    it('rejects native Google account linking when returned user ID mismatches expectedUserId', async () => {
+      markPendingGoogleLink('usr-original');
+      mockExchangeCodeForSession.mockResolvedValue({
+        data: { session: { user: { id: 'usr-other' } }, user: { id: 'usr-other' } },
+        error: null,
+      });
+
+      const { result } = renderHook(() =>
+        useOAuthReturn({ isAuthLoading: false, currentUserId: 'usr-original' }),
+      );
+
+      await waitFor(() => {
+        expect(registeredAppUrlOpenListener).not.toBeNull();
+      });
+
+      await act(async () => {
+        registeredAppUrlOpenListener?.({
+          url: 'com.bharde.app://auth/callback?code=link-mismatch-code',
+        });
+      });
+
+      await waitFor(() => {
+        expect(result.current.notice?.type).toBe('error');
+        expect(result.current.notice?.message).toContain('Identity verification failed');
+        expect(result.current.notice?.message).toContain('No accounts were merged');
+      });
+      expect(mockGetUserIdentities).not.toHaveBeenCalled();
     });
   });
 });

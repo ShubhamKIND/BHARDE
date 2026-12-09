@@ -19,12 +19,16 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { PluginListenerHandle } from '@capacitor/core';
+import { Browser } from '@capacitor/browser';
 import type { UserIdentity } from '@supabase/supabase-js';
 import { supabase } from '../../lib/supabase';
 import {
   buildOAuthRedirectUrl,
   clearPendingGoogleLink,
+  isNativeAndroidPlatform,
   markPendingGoogleLink,
+  OAUTH_LINK_UPDATED_EVENT,
 } from '../../hooks/useOAuthReturn';
 
 // ---- Types ------------------------------------------------------------------
@@ -86,6 +90,7 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
   // Prevent stale async updates after unmount
   const isMountedRef = useRef(true);
   const popupCleanupRef = useRef<(() => void) | null>(null);
+  const browserCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -93,6 +98,10 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
       if (popupCleanupRef.current) {
         popupCleanupRef.current();
         popupCleanupRef.current = null;
+      }
+      if (browserCleanupRef.current) {
+        browserCleanupRef.current();
+        browserCleanupRef.current = null;
       }
     };
   }, []);
@@ -138,6 +147,18 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
     };
   }, [loadIdentities]);
 
+  useEffect(() => {
+    const handleLinkUpdated = () => {
+      if (!isMountedRef.current) return;
+      setIsLinking(false);
+      void loadIdentities();
+    };
+    window.addEventListener(OAUTH_LINK_UPDATED_EVENT, handleLinkUpdated);
+    return () => {
+      window.removeEventListener(OAUTH_LINK_UPDATED_EVENT, handleLinkUpdated);
+    };
+  }, [loadIdentities]);
+
   // ── Initiate linking ───────────────────────────────────────────────────────
 
   const handleLinkGoogle = useCallback(async () => {
@@ -170,6 +191,97 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
     markPendingGoogleLink(userId);
 
     try {
+      if (isNativeAndroidPlatform()) {
+        const { data, error } = await supabase.auth.linkIdentity({
+          provider: 'google',
+          options: { redirectTo, skipBrowserRedirect: true },
+        });
+
+        if (error || !data?.url) {
+          clearPendingGoogleLink();
+          if (!isMountedRef.current) return;
+          if (error?.message?.toLowerCase().includes('identity_already_exists')) {
+            setLinkMessage(
+              'This Google account is already linked to a different BHARDE account. ' +
+                'No accounts were merged.',
+            );
+          } else {
+            setLinkMessage('Could not start Google account linking. Please try again.');
+          }
+          setLinkMessageType('error');
+          setIsLinking(false);
+          return;
+        }
+
+        let parsedUrl: URL;
+        try {
+          parsedUrl = new URL(data.url);
+        } catch {
+          clearPendingGoogleLink();
+          if (!isMountedRef.current) return;
+          setLinkMessage('Invalid OAuth redirect URL.');
+          setLinkMessageType('error');
+          setIsLinking(false);
+          return;
+        }
+
+        if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+          clearPendingGoogleLink();
+          if (!isMountedRef.current) return;
+          setLinkMessage('Invalid OAuth redirect URL.');
+          setLinkMessageType('error');
+          setIsLinking(false);
+          return;
+        }
+
+        if (browserCleanupRef.current) {
+          browserCleanupRef.current();
+          browserCleanupRef.current = null;
+        }
+
+        let finishedHandle: PluginListenerHandle | null = null;
+        let disposed = false;
+        const cleanupBrowser = () => {
+          disposed = true;
+          if (finishedHandle) {
+            void finishedHandle.remove();
+            finishedHandle = null;
+          }
+          if (browserCleanupRef.current === cleanupBrowser) {
+            browserCleanupRef.current = null;
+          }
+        };
+        browserCleanupRef.current = cleanupBrowser;
+
+        try {
+          finishedHandle = await Browser.addListener('browserFinished', () => {
+            cleanupBrowser();
+            if (isMountedRef.current) {
+              setIsLinking(false);
+            }
+          });
+          if (disposed) {
+            void finishedHandle.remove();
+            finishedHandle = null;
+            return;
+          }
+        } catch {
+          // Proceed even if listener registration fails
+        }
+
+        try {
+          await Browser.open({ url: parsedUrl.toString() });
+        } catch {
+          cleanupBrowser();
+          clearPendingGoogleLink();
+          if (!isMountedRef.current) return;
+          setLinkMessage('Could not start Google account linking. Please try again.');
+          setLinkMessageType('error');
+          setIsLinking(false);
+        }
+        return;
+      }
+
       if (isEmbeddedIframe) {
         const { data, error } = await supabase.auth.linkIdentity({
           provider: 'google',

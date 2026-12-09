@@ -34,6 +34,24 @@ const mockGetUserIdentities = vi.fn();
 const mockLinkIdentity = vi.fn();
 const mockMarkPendingGoogleLink = vi.fn();
 const mockClearPendingGoogleLink = vi.fn();
+const mockIsNativeAndroidPlatform = vi.fn(() => false);
+const mockBrowserOpen = vi.fn();
+const mockBrowserRemove = vi.fn().mockResolvedValue(undefined);
+let registeredBrowserFinishedListener: (() => void) | null = null;
+const mockBrowserAddListener = vi.fn(
+  async (_eventName: string, listener: () => void) => {
+    registeredBrowserFinishedListener = listener;
+    return { remove: mockBrowserRemove };
+  },
+);
+
+vi.mock('@capacitor/browser', () => ({
+  Browser: {
+    open: (opts: { url: string }) => mockBrowserOpen(opts),
+    addListener: (eventName: string, listener: () => void) =>
+      mockBrowserAddListener(eventName, listener),
+  },
+}));
 
 vi.mock('../../../lib/supabase', () => ({
   supabase: {
@@ -45,7 +63,10 @@ vi.mock('../../../lib/supabase', () => ({
 }));
 
 vi.mock('../../../hooks/useOAuthReturn', () => ({
-  buildOAuthRedirectUrl: () => 'http://localhost:5173',
+  buildOAuthRedirectUrl: () =>
+    mockIsNativeAndroidPlatform() ? 'com.bharde.app://auth/callback' : 'http://localhost:5173',
+  isNativeAndroidPlatform: () => mockIsNativeAndroidPlatform(),
+  OAUTH_LINK_UPDATED_EVENT: 'bharde:oauth-link-updated',
   markPendingGoogleLink: (...args: unknown[]) => mockMarkPendingGoogleLink(...args),
   clearPendingGoogleLink: (...args: unknown[]) => mockClearPendingGoogleLink(...args),
 }));
@@ -77,6 +98,9 @@ function renderLinkedAccounts(userId: string | null = TEST_USER_ID) {
 describe('LinkedAccounts', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockIsNativeAndroidPlatform.mockReturnValue(false);
+    mockBrowserOpen.mockResolvedValue(undefined);
+    registeredBrowserFinishedListener = null;
   });
 
   afterEach(() => {
@@ -277,5 +301,61 @@ describe('LinkedAccounts', () => {
       expect(screen.getByRole('button', { name: /add google account/i })).toBeInTheDocument();
     });
     expect(mockGetUserIdentities).toHaveBeenCalledTimes(2);
+  });
+
+  // ── Native Capacitor Android linking ───────────────────────────────────────
+
+  it('uses skipBrowserRedirect with native callback URI, opens Browser.open, and resets on browserFinished', async () => {
+    mockIsNativeAndroidPlatform.mockReturnValue(true);
+    mockIdentities([phoneIdentity()]);
+    const oauthUrl = 'https://kofhqrljewzcplsmetdn.supabase.co/auth/v1/authorize?provider=google';
+    mockLinkIdentity.mockResolvedValue({
+      data: { url: oauthUrl },
+      error: null,
+    });
+
+    renderLinkedAccounts();
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /add google account/i })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /add google account/i }));
+
+    await waitFor(() => {
+      expect(mockMarkPendingGoogleLink).toHaveBeenCalledWith(TEST_USER_ID);
+      expect(mockLinkIdentity).toHaveBeenCalledWith({
+        provider: 'google',
+        options: {
+          redirectTo: 'com.bharde.app://auth/callback',
+          skipBrowserRedirect: true,
+        },
+      });
+      expect(mockBrowserOpen).toHaveBeenCalledWith({ url: oauthUrl });
+      expect(screen.getByText(/linking…/i)).toBeInTheDocument();
+    });
+
+    registeredBrowserFinishedListener?.();
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /add google account/i })).toBeEnabled();
+    });
+    expect(mockBrowserRemove).toHaveBeenCalledTimes(1);
+  });
+
+  it('reloads linked identities when native link completion event is dispatched', async () => {
+    mockIdentities([phoneIdentity()]);
+    renderLinkedAccounts();
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /add google account/i })).toBeInTheDocument();
+    });
+
+    mockIdentities([phoneIdentity(), googleIdentity()]);
+    window.dispatchEvent(new CustomEvent('bharde:oauth-link-updated'));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /add google account/i })).toBeNull();
+    });
   });
 });

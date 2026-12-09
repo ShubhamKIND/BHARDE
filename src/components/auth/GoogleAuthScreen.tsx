@@ -13,10 +13,13 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import type { PluginListenerHandle } from '@capacitor/core';
+import { Browser } from '@capacitor/browser';
 import { supabase } from '../../lib/supabase';
 import {
   buildOAuthRedirectUrl,
   clearPendingGoogleSignIn,
+  isNativeAndroidPlatform,
   markPendingGoogleSignIn,
 } from '../../hooks/useOAuthReturn';
 
@@ -114,9 +117,12 @@ export function GoogleAuthScreen() {
 
   // Prevents double-submission if button is clicked rapidly
   const googleSigningInRef = useRef(false);
+  const isMountedRef = useRef(true);
   const popupCleanupRef = useRef<(() => void) | null>(null);
+  const browserCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    isMountedRef.current = true;
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
         googleSigningInRef.current = false;
@@ -127,10 +133,15 @@ export function GoogleAuthScreen() {
     window.addEventListener('pageshow', handlePageShow);
 
     return () => {
+      isMountedRef.current = false;
       window.removeEventListener('pageshow', handlePageShow);
       if (popupCleanupRef.current) {
         popupCleanupRef.current();
         popupCleanupRef.current = null;
+      }
+      if (browserCleanupRef.current) {
+        browserCleanupRef.current();
+        browserCleanupRef.current = null;
       }
     };
   }, []);
@@ -170,10 +181,104 @@ export function GoogleAuthScreen() {
         return;
       }
 
-      const redirectOrigin = new URL(redirectTo).origin;
       markPendingGoogleSignIn();
 
+      if (isNativeAndroidPlatform()) {
+        const { data, error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: {
+            redirectTo,
+            skipBrowserRedirect: true,
+          },
+        });
+
+        if (error || !data?.url) {
+          clearPendingGoogleSignIn();
+          if (isMountedRef.current) {
+            setSubmitError(
+              error ? friendlyAuthError(error) : 'Could not start Google sign-in. Please try again.',
+            );
+            setIsGoogleSigningIn(false);
+          }
+          googleSigningInRef.current = false;
+          return;
+        }
+
+        let parsedUrl: URL;
+        try {
+          parsedUrl = new URL(data.url);
+        } catch {
+          clearPendingGoogleSignIn();
+          if (isMountedRef.current) {
+            setSubmitError('Invalid OAuth redirect URL.');
+            setIsGoogleSigningIn(false);
+          }
+          googleSigningInRef.current = false;
+          return;
+        }
+
+        if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+          clearPendingGoogleSignIn();
+          if (isMountedRef.current) {
+            setSubmitError('Invalid OAuth redirect URL.');
+            setIsGoogleSigningIn(false);
+          }
+          googleSigningInRef.current = false;
+          return;
+        }
+
+        if (browserCleanupRef.current) {
+          browserCleanupRef.current();
+          browserCleanupRef.current = null;
+        }
+
+        let finishedHandle: PluginListenerHandle | null = null;
+        let disposed = false;
+        const cleanupBrowser = () => {
+          disposed = true;
+          if (finishedHandle) {
+            void finishedHandle.remove();
+            finishedHandle = null;
+          }
+          if (browserCleanupRef.current === cleanupBrowser) {
+            browserCleanupRef.current = null;
+          }
+        };
+        browserCleanupRef.current = cleanupBrowser;
+
+        try {
+          finishedHandle = await Browser.addListener('browserFinished', () => {
+            cleanupBrowser();
+            googleSigningInRef.current = false;
+            if (isMountedRef.current) {
+              setIsGoogleSigningIn(false);
+            }
+          });
+          if (disposed) {
+            void finishedHandle.remove();
+            finishedHandle = null;
+            return;
+          }
+        } catch {
+          // Proceed even if listener registration fails
+        }
+
+        try {
+          await Browser.open({ url: parsedUrl.toString() });
+        } catch {
+          cleanupBrowser();
+          clearPendingGoogleSignIn();
+          if (isMountedRef.current) {
+            setSubmitError('Could not open browser for Google sign-in. Please try again.');
+            setIsGoogleSigningIn(false);
+          }
+          googleSigningInRef.current = false;
+        }
+        return;
+      }
+
       if (isEmbeddedIframe) {
+        const redirectOrigin = new URL(redirectTo).origin;
         const { data, error } = await supabase.auth.signInWithOAuth({
           provider: 'google',
           options: {
