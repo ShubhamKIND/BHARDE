@@ -9,7 +9,7 @@ import { CloudFixtureManager } from './lib/cloud-fixtures.mjs';
 import { BarrierCoordinator } from './lib/barriers.mjs';
 import { validateBarrierSynchronization } from './lib/barrier-validation.mjs';
 import { createCloudEvidence } from './lib/cloud-evidence.mjs';
-import { runA, runB, runC, runD, runE, runF, runG } from './lib/scenarios.mjs';
+import { runA, runB, runC, runD, runE, runF, runG, runH } from './lib/scenarios.mjs';
 import {
   runRpc001Boundary,
   runRpc002Boundary,
@@ -21,6 +21,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const repositoryRoot = path.resolve(here, '..', '..');
 
 const RUNTIME_ENV_KEYS = new Set([
+  'BHARDE_C7_TEST_DATABASE_URL',
   'PHASE5_7_SUPABASE_DB_URL',
   'SUPABASE_DB_URL',
   'DATABASE_URL',
@@ -148,6 +149,13 @@ function validateScenarioEvidence(name, result) {
     ) {
       throw new Error('Scenario G lacks independent RLS/notification evidence');
     }
+  } else if (name === 'H') {
+    if (
+      !result['reject-first']?.lockEvidence?.exactLocks?.valid
+      || !result['cancel-first']?.lockEvidence?.exactLocks?.valid
+    ) {
+      throw new Error('Scenario H lacks independent lock evidence for one or both sub-cases');
+    }
   }
 }
 
@@ -254,10 +262,13 @@ export class Phase57CloudController {
         return 2;
       }
 
-      const forbiddenRefs = (process.env.PHASE5_7_FORBIDDEN_SUPABASE_REFS || '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
+      const forbiddenRefs = Array.from(new Set([
+        'kofhqrljewzcplsmetdn',
+        ...(process.env.PHASE5_7_FORBIDDEN_SUPABASE_REFS || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ]));
 
       this.evidence.stage('TARGET_VALIDATION');
       db = await SupabasePgAdapter.create({
@@ -331,6 +342,7 @@ export class Phase57CloudController {
         ['E', runE],
         ['F', runF],
         ['G', runG],
+        ['H', runH],
       ];
       for (const [name, runner] of scenarioRuns) {
         try {

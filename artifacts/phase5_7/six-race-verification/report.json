@@ -1,0 +1,369 @@
+{
+  "runId": "6612796f2e46490c7430eb60",
+  "verdict": "PASS",
+  "startedAt": "2026-12-09T10:36:11.752Z",
+  "finishedAt": "2026-12-09T10:38:09.365Z",
+  "target": {
+    "envSource": "dev-server-environ:BHARDE_C7_TEST_DATABASE_URL",
+    "projectRef": "kofundhejbubpvspllhf",
+    "host": "aws-1-ap-southeast-1.pooler.supabase.com",
+    "port": 5432,
+    "database": "postgres",
+    "sslEnabled": true,
+    "sslMode": "require"
+  },
+  "preflight": {
+    "postgres_version": "PostgreSQL 17.12 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 15.2.0, 64-bit",
+    "server_version_num": "170012",
+    "current_database": "postgres",
+    "current_user": "postgres",
+    "session_user": "postgres",
+    "inet_server_port": 5432,
+    "pg_backend_pid": 311009,
+    "db_internal_ssl_in_use": false,
+    "db_internal_ssl_version": null,
+    "rolsuper": false,
+    "rolbypassrls": true,
+    "has_authenticated_role": true,
+    "has_anon_role": true,
+    "has_supabase_auth_admin": true,
+    "has_pg_read_all_stats": true,
+    "has_pg_signal_backend": true,
+    "has_auth_users": true,
+    "has_auth_uid": true,
+    "has_supabase_migrations": true,
+    "public_table_count": 14,
+    "auth_users_count": 6,
+    "client_tls_encrypted": true,
+    "client_tls_protocol": "TLSv1.3",
+    "client_tls_cipher": "TLS_AES_256_GCM_SHA384",
+    "ssl_in_use": true,
+    "ssl_version": "TLSv1.3",
+    "concurrent_connections_verified": true,
+    "authenticated_role_switch_verified": true
+  },
+  "deployedChecks": {
+    "rpcs": [
+      "acquire_group_lock:false",
+      "rpc_cancel_ride:true",
+      "rpc_confirm_payment:true",
+      "rpc_reject_payment:true"
+    ],
+    "ledger_triggers": [
+      "trg_ledger_entries_append_only:O",
+      "trg_ledger_entries_no_truncate:O"
+    ],
+    "existing_p57_triggers": 0
+  },
+  "barrierValidation": {
+    "status": "PASS",
+    "startedAt": "2026-12-09T10:36:15.168Z",
+    "finishedAt": "2026-12-09T10:36:31.782Z",
+    "holderPid": 311009,
+    "workerPid": 311010,
+    "distinctConcurrentPids": true,
+    "holderBarrierRowLocksWhileWaiting": 0,
+    "waitUntilReachedMs": 2192,
+    "releaseMs": 682,
+    "timeoutVerifiedAfterSeconds": 2,
+    "abandonedLocksRemaining": 0
+  },
+  "scenarios": {
+    "E": {
+      "status": "PASS"
+    },
+    "B": {
+      "status": "PASS"
+    },
+    "H": {
+      "status": "PASS"
+    }
+  },
+  "cases": [
+    {
+      "caseNumber": 1,
+      "label": "Confirmation wins against rejection (rpc_confirm_payment vs rpc_reject_payment)",
+      "winnerRpc": "confirm",
+      "loserRpc": "reject",
+      "winnerPid": 311028,
+      "loserPid": 311029,
+      "distinctPids": true,
+      "lockBlocker": {
+        "holderPid": 311028,
+        "waiterPid": 311029,
+        "waitEventType": "Lock",
+        "waitEvent": "advisory",
+        "blockers": [
+          311028
+        ],
+        "blockerMatchesWinnerPid": true
+      },
+      "winnerOutcome": {
+        "exitCode": 0,
+        "sqlState": null
+      },
+      "loserOutcome": {
+        "exitCode": 1,
+        "sqlState": "P0409",
+        "error": "SETTLEMENT_NOT_PENDING"
+      },
+      "finalState": {
+        "groupId": "a8d5bf96-57e8-4dbb-a7ab-615ac4ae1768",
+        "rideId": "c90da8c8-69a7-4d78-91d6-14c8e6751e0f",
+        "settlementId": "6c507de6-b691-43fd-a4f3-c5f03d238d3d",
+        "rideStatus": null,
+        "settlementStatus": "CONFIRMED",
+        "allocationState": "CONFIRMED",
+        "ledgerCount": 1,
+        "notificationCount": 2,
+        "balances": {
+          "balances": {
+            "b9aed7c4-a843-46fc-b5e5-14cde84d7dc5": "-4000",
+            "668e08da-4093-469a-bc76-defe0cd7439b": "4000"
+          },
+          "sum": "0"
+        }
+      },
+      "status": "PASS"
+    },
+    {
+      "caseNumber": 2,
+      "label": "Rejection wins against confirmation (rpc_reject_payment vs rpc_confirm_payment)",
+      "winnerRpc": "reject",
+      "loserRpc": "confirm",
+      "winnerPid": 311028,
+      "loserPid": 311031,
+      "distinctPids": true,
+      "lockBlocker": {
+        "holderPid": 311028,
+        "waiterPid": 311031,
+        "waitEventType": "Lock",
+        "waitEvent": "advisory",
+        "blockers": [
+          311028
+        ],
+        "blockerMatchesWinnerPid": true
+      },
+      "winnerOutcome": {
+        "exitCode": 0,
+        "sqlState": null
+      },
+      "loserOutcome": {
+        "exitCode": 1,
+        "sqlState": "P0409",
+        "error": "SETTLEMENT_NOT_PENDING"
+      },
+      "finalState": {
+        "groupId": "62cf3567-29df-4308-8af8-5184ca11846b",
+        "rideId": "dca16ab8-ab28-4a48-aeb2-ca9a3000321b",
+        "settlementId": "04bcafd6-ea73-4faf-afff-5df7ec3c4b18",
+        "rideStatus": null,
+        "settlementStatus": "REJECTED",
+        "allocationState": "RELEASED",
+        "ledgerCount": 0,
+        "notificationCount": 2,
+        "balances": {
+          "balances": {
+            "41589e99-55a3-474d-b08d-0f7012ba811b": "-10000",
+            "2ea41ef7-4644-48c5-aabd-878f515d48f6": "10000"
+          },
+          "sum": "0"
+        }
+      },
+      "status": "PASS"
+    },
+    {
+      "caseNumber": 3,
+      "label": "Confirmation wins against ride cancellation (rpc_confirm_payment vs rpc_cancel_ride)",
+      "winnerRpc": "confirmResult",
+      "loserRpc": "cancelResult",
+      "winnerPid": 311031,
+      "loserPid": 311024,
+      "distinctPids": true,
+      "lockBlocker": {
+        "holderPid": 311031,
+        "waiterPid": 311024,
+        "waitEventType": "Lock",
+        "waitEvent": "advisory",
+        "blockers": [
+          311031
+        ],
+        "blockerMatchesWinnerPid": true
+      },
+      "winnerOutcome": {
+        "exitCode": 0,
+        "sqlState": null
+      },
+      "loserOutcome": {
+        "exitCode": 0,
+        "sqlState": null,
+        "error": null
+      },
+      "finalState": {
+        "groupId": "a0fadff9-caaf-400f-bd94-84fda8edabd3",
+        "rideId": "950d2350-6b49-45ad-92bb-d143512bf698",
+        "settlementId": "62726343-976d-427a-838d-a1bfc326afba",
+        "rideStatus": "CANCELLED",
+        "settlementStatus": "CONFIRMED",
+        "allocationState": "CONFIRMED",
+        "ledgerCount": 3,
+        "notificationCount": 2,
+        "balances": {
+          "balances": {
+            "36486f8a-9aac-4046-a598-e16ab99f3241": "10000",
+            "483042cf-119e-471f-9ed7-f80e77c507b8": "-10000"
+          },
+          "sum": "0"
+        }
+      },
+      "status": "PASS"
+    },
+    {
+      "caseNumber": 4,
+      "label": "Ride cancellation wins against confirmation (rpc_cancel_ride vs rpc_confirm_payment)",
+      "winnerRpc": "cancelResult",
+      "loserRpc": "confirmResult",
+      "winnerPid": 311024,
+      "loserPid": 311029,
+      "distinctPids": true,
+      "lockBlocker": {
+        "holderPid": 311024,
+        "waiterPid": 311029,
+        "waitEventType": "Lock",
+        "waitEvent": "advisory",
+        "blockers": [
+          311024
+        ],
+        "blockerMatchesWinnerPid": true
+      },
+      "winnerOutcome": {
+        "exitCode": 0,
+        "sqlState": null
+      },
+      "loserOutcome": {
+        "exitCode": 1,
+        "sqlState": "P0409",
+        "error": "SETTLEMENT_NOT_PENDING"
+      },
+      "finalState": {
+        "groupId": "6254cd0b-a000-4640-bf59-52d30874a312",
+        "rideId": "2a79692f-ac65-4ecb-b921-dc30e142ec4c",
+        "settlementId": "c4f2fb26-039a-46c2-b96c-e98f0983821a",
+        "rideStatus": "CANCELLED",
+        "settlementStatus": "REJECTED",
+        "allocationState": "RELEASED",
+        "ledgerCount": 2,
+        "notificationCount": 2,
+        "balances": {
+          "balances": {
+            "6608ccd8-facc-4a05-bc96-4b49afa939dc": "0",
+            "8c9399b7-9ec2-4245-a961-1fcce799f4ea": "0"
+          },
+          "sum": "0"
+        }
+      },
+      "status": "PASS"
+    },
+    {
+      "caseNumber": 5,
+      "label": "Rejection wins against ride cancellation (rpc_reject_payment vs rpc_cancel_ride)",
+      "winnerRpc": "rejectResult",
+      "loserRpc": "cancelResult",
+      "winnerPid": 311024,
+      "loserPid": 311027,
+      "distinctPids": true,
+      "lockBlocker": {
+        "holderPid": 311024,
+        "waiterPid": 311027,
+        "waitEventType": "Lock",
+        "waitEvent": "advisory",
+        "blockers": [
+          311024
+        ],
+        "blockerMatchesWinnerPid": true
+      },
+      "winnerOutcome": {
+        "exitCode": 0,
+        "sqlState": null
+      },
+      "loserOutcome": {
+        "exitCode": 0,
+        "sqlState": null,
+        "error": null
+      },
+      "finalState": {
+        "groupId": "19d0a28e-3bed-4ff8-bb81-2ff6f2ca5fd7",
+        "rideId": "2ff580c4-5681-432e-a98e-eeea22083cc2",
+        "settlementId": "f6560f5b-0f28-4b4a-91eb-c9d002236a5a",
+        "rideStatus": "CANCELLED",
+        "settlementStatus": "REJECTED",
+        "allocationState": "RELEASED",
+        "ledgerCount": 2,
+        "notificationCount": 2,
+        "balances": {
+          "balances": {
+            "72dc1acd-6337-4482-b990-b8b37bc1a062": "0",
+            "d5259361-5195-4813-ab60-ae5aac1a4d36": "0"
+          },
+          "sum": "0"
+        }
+      },
+      "status": "PASS"
+    },
+    {
+      "caseNumber": 6,
+      "label": "Ride cancellation wins against rejection (rpc_cancel_ride vs rpc_reject_payment)",
+      "winnerRpc": "cancelResult",
+      "loserRpc": "rejectResult",
+      "winnerPid": 311024,
+      "loserPid": 311028,
+      "distinctPids": true,
+      "lockBlocker": {
+        "holderPid": 311024,
+        "waiterPid": 311028,
+        "waitEventType": "Lock",
+        "waitEvent": "advisory",
+        "blockers": [
+          311024
+        ],
+        "blockerMatchesWinnerPid": true
+      },
+      "winnerOutcome": {
+        "exitCode": 0,
+        "sqlState": null
+      },
+      "loserOutcome": {
+        "exitCode": 1,
+        "sqlState": "P0409",
+        "error": "SETTLEMENT_NOT_PENDING"
+      },
+      "finalState": {
+        "groupId": "64cf6c84-2c42-4fc7-82f0-270cc7f8042a",
+        "rideId": "baa34bc1-7e22-4d81-bd6d-290be5dd0990",
+        "settlementId": "f71bc646-5eb9-4f95-85fe-12c5c4f5bc57",
+        "rideStatus": "CANCELLED",
+        "settlementStatus": "REJECTED",
+        "allocationState": "RELEASED",
+        "ledgerCount": 2,
+        "notificationCount": 2,
+        "balances": {
+          "balances": {
+            "9331b89e-02df-4d17-9a5a-9a59fabc7aa7": "0",
+            "9821d303-be7f-42c7-bc35-f8295c65c97a": "0"
+          },
+          "sum": "0"
+        }
+      },
+      "status": "PASS"
+    }
+  ],
+  "cleanup": {
+    "remainingP57Triggers": 0,
+    "phase57SchemaExists": false,
+    "remainingTestSessions": 0,
+    "remainingTestLocks": 0,
+    "remainingInProgressClaims": 0,
+    "clean": true
+  },
+  "blockers": []
+}

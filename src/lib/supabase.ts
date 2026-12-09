@@ -11,6 +11,7 @@
  * - Preserves standard browser session handling and token auto-refresh defaults.
  */
 
+import { Capacitor } from '@capacitor/core';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database.types';
 import { createMockSupabaseClient } from './mockSupabase';
@@ -91,6 +92,11 @@ function createSingletonSupabaseClient(): SupabaseClient<Database> {
   const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
 
   if (url && anonKey) {
+    return createSupabaseClient({ url, anonKey });
+  }
+
+  if (Capacitor.isNativePlatform() || import.meta.env.VITE_CAPACITOR_BUILD === 'true') {
+    // Fail closed on native Android or Capacitor release builds: never silently use mock data.
     return createSupabaseClient({ url, anonKey });
   }
 

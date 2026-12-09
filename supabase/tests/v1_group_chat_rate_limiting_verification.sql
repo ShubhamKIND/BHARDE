@@ -6,9 +6,9 @@
 --   1. Catalog check: covering index idx_group_messages_group_sender_created exists,
 --      matches exact expected definition using pg_get_indexdef, and is valid (indisvalid) and ready (indisready).
 --   2. Privilege check: private.derive_group_message_sender() has EXECUTE revoked
---      from PUBLIC (grantee OID 0), anon, and authenticated using aclexplode, acldefault('f'::char, ...),
+--      from PUBLIC (grantee OID 0), anon, and authenticated using aclexplode, acldefault('f'::"char", ...),
 --      and non-NULL role OID verification.
---   3. Trigger attachment and security invoker property.
+--   3. Trigger attachment, security invoker property, and pinned search_path.
 --   4. Rate limit enforcement: active user sending > 20 messages in 1 minute in
 --      the same group triggers exception 'P0429' (RATE_LIMIT_EXCEEDED).
 --   5. Idempotency bypass: resending an already committed client_nonce at or beyond
@@ -28,6 +28,8 @@ DECLARE
   v_index_def text;
   v_expected_def text := 'CREATE INDEX idx_group_messages_group_sender_created ON public.group_messages USING btree (group_id, sender_user_id, created_at DESC)';
   v_prosecdef boolean;
+  v_proconfig text[];
+  v_trigger_ok boolean;
   v_anon_oid oid := to_regrole('anon');
   v_auth_oid oid := to_regrole('authenticated');
   v_public_exec_count integer;
@@ -60,9 +62,9 @@ BEGIN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: Index definition mismatch. Found: %, Expected: %', v_index_def, v_expected_def;
   END IF;
 
-  -- Verify derive_group_message_sender is SECURITY INVOKER (prosecdef = false)
-  SELECT p.prosecdef
-  INTO v_prosecdef
+  -- Verify derive_group_message_sender is SECURITY INVOKER (prosecdef = false) and has pinned search_path
+  SELECT p.prosecdef, p.proconfig
+  INTO v_prosecdef, v_proconfig
   FROM pg_proc p
   JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'private'
@@ -72,13 +74,33 @@ BEGIN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: derive_group_message_sender must be SECURITY INVOKER';
   END IF;
 
+  IF v_proconfig IS NULL OR NOT ('search_path=pg_catalog, public, pg_temp' = ANY(v_proconfig)) THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: derive_group_message_sender must pin search_path=pg_catalog, public, pg_temp (found: %)', v_proconfig;
+  END IF;
+
+  -- Verify trigger attachment on public.group_messages
+  SELECT EXISTS (
+    SELECT 1
+    FROM pg_trigger t
+    WHERE t.tgrelid = 'public.group_messages'::regclass
+      AND t.tgname = 'trg_group_messages_derive_sender'
+      AND NOT t.tgisinternal
+      AND t.tgenabled = 'O'
+      AND t.tgfoid = 'private.derive_group_message_sender()'::regprocedure
+  )
+  INTO v_trigger_ok;
+
+  IF NOT v_trigger_ok THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: trg_group_messages_derive_sender trigger missing or disabled on public.group_messages';
+  END IF;
+
   -- Verify execute privilege revoked from PUBLIC (grantee OID 0), anon role OID, and authenticated role OID
-  -- using acldefault with object type code 'f' (function).
+  -- using acldefault with object type code 'f'::"char" (PostgreSQL 17 catalog compatibility).
   SELECT count(*)
   INTO v_public_exec_count
   FROM pg_proc p
   JOIN pg_namespace n ON n.oid = p.pronamespace,
-       LATERAL pg_catalog.aclexplode(COALESCE(p.proacl, acldefault('f'::char, p.proowner))) acl
+       LATERAL pg_catalog.aclexplode(COALESCE(p.proacl, acldefault('f'::"char", p.proowner))) acl
   WHERE n.nspname = 'private'
     AND p.proname = 'derive_group_message_sender'
     AND acl.privilege_type = 'EXECUTE'
@@ -119,11 +141,12 @@ BEGIN
     (v_user_a, 'user_a_' || v_user_a || '@example.com'),
     (v_user_b, 'user_b_' || v_user_b || '@example.com');
 
-  -- Seed test profiles
+  -- Seed test profiles (upsert because auth.users insert auto-provisions public.profiles)
   INSERT INTO public.profiles (id, display_name)
   VALUES
     (v_user_a, 'Sender User A'),
-    (v_user_b, 'Sender User B');
+    (v_user_b, 'Sender User B')
+  ON CONFLICT (id) DO UPDATE SET display_name = EXCLUDED.display_name;
 
   -- Seed test groups
   INSERT INTO public.groups (id, name, created_by)

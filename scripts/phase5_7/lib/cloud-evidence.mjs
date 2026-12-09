@@ -119,10 +119,10 @@ export function createCloudEvidence(runId, outputDir) {
       lines.push('');
     }
 
-    lines.push('## 6. Newly Executed Concurrency & Integrity Scenarios (A–G)', '');
+    lines.push('## 6. Newly Executed Concurrency & Integrity Scenarios (A–H)', '');
     lines.push('| Scenario | Status | Details |');
     lines.push('| --- | --- | --- |');
-    for (const name of ['A', 'B', 'C', 'D', 'E', 'F', 'G']) {
+    for (const name of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']) {
       const entry = data.scenarios[name];
       const status = entry?.status ?? 'NOT_VERIFIED';
       const detail = entry?.error ? entry.error : (status === 'PASS' ? 'Verified on Supabase Cloud' : 'Not executed');
@@ -212,7 +212,7 @@ export function createCloudEvidence(runId, outputDir) {
       data.blockers.push({ stage, reason, at: new Date().toISOString() });
     },
     allScenariosPassed() {
-      return ['A', 'B', 'C', 'D', 'E', 'F', 'G'].every((name) => data.scenarios[name]?.status === 'PASS');
+      return ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].every((name) => data.scenarios[name]?.status === 'PASS');
     },
     allBoundariesPassed() {
       return ['RPC-001', 'RPC-002', 'RPC-003', 'RPC-004'].every((name) => data.boundaries[name]?.status === 'PASS');

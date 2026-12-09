@@ -95,12 +95,12 @@ export class FixtureManager {
     });
   }
 
-  async rejectPayment({ ids, settlementId, key, applicationName = 'fixture-reject' }) {
+  async rejectPayment({ ids, settlementId, key, applicationName = 'fixture-reject', note = 'P57 reject', userId = null }) {
     return this.psql.worker({
       applicationName,
       role: 'authenticated',
-      userId: ids.recipientUser,
-      sql: `SELECT public.rpc_reject_payment('${settlementId}'::uuid, 'P57 reject', '${String(key).replaceAll("'", "''")}');`,
+      userId: userId ?? ids.recipientUser,
+      sql: `SELECT public.rpc_reject_payment('${settlementId}'::uuid, '${String(note).replaceAll("'", "''")}', '${String(key).replaceAll("'", "''")}');`,
     });
   }
 
@@ -125,11 +125,11 @@ export class FixtureManager {
     });
   }
 
-  async cancelRide({ ids, key, applicationName = 'fixture-cancel' }) {
+  async cancelRide({ ids, key, applicationName = 'fixture-cancel', userId = null }) {
     return this.psql.worker({
       applicationName,
       role: 'authenticated',
-      userId: ids.recipientUser,
+      userId: userId ?? ids.recipientUser,
       sql: `SELECT public.rpc_cancel_ride('${ids.ride}'::uuid, '${String(key).replaceAll("'", "''")}');`,
     });
   }

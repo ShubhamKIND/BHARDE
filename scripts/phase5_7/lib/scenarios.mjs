@@ -358,12 +358,14 @@ async function waitForBlockingPid(barriers, applicationName, timeoutMs) {
 }
 
 export async function runB({ psql, fixtures, barriers, runId }) {
+  const shortRun = String(runId).slice(0, 12);
   const results = {};
   for (const order of ['confirm-first', 'cancel-first']) {
-    const ids = await fixtures.createBase({ name: `P57-B-${order}-${runId}`, rideDebtPaise: 10000 });
+    const shortOrder = order === 'confirm-first' ? 'c1' : 'x1';
+    const ids = await fixtures.createBase({ name: `P57-B-${order}-${shortRun}`, rideDebtPaise: 10000 });
     const report = await fixtures.reportPayment({
       ids, amountPaise: 10000, key: `p57-B-${order}-report-${runId}`,
-      applicationName: `p57-${runId}-B-${order}-report`,
+      applicationName: `p57-${shortRun}-B-${shortOrder}-rpt`,
     });
     requireWorkerCompleted(report, `B ${order} report`);
     requireEqual(report.exitCode, 0, `B ${order} report`);
@@ -372,9 +374,9 @@ export async function runB({ psql, fixtures, barriers, runId }) {
 
     const fixtureId = `p57-B-${order}-${runId}`;
     const gateKey = await barriers.arm(fixtureId, 'settlement_update', settlementId);
-    const confirmName = `p57-${runId}-B-${order}-confirm`;
-    const cancelName = `p57-${runId}-B-${order}-cancel`;
-    const gateName = `p57-${runId}-B-${order}-GATE`;
+    const confirmName = `p57-${shortRun}-B-${shortOrder}-cfm`;
+    const cancelName = `p57-${shortRun}-B-${shortOrder}-cxl`;
+    const gateName = `p57-${shortRun}-B-${shortOrder}-GATE`;
     const winnerName = order === 'confirm-first' ? confirmName : cancelName;
     const loserName = order === 'confirm-first' ? cancelName : confirmName;
 
@@ -441,6 +443,9 @@ export async function runB({ psql, fixtures, barriers, runId }) {
     requireEqual(gateHolder.exitCode, 0, `B ${order} gate holder exit`);
     requireWorkerCompleted(confirmResult, `B ${order} confirm`);
     requireWorkerCompleted(cancelResult, `B ${order} cancel`);
+    if (confirmResult.pid === cancelResult.pid) {
+      throw new Error(`B ${order}: expected distinct backend PIDs, got ${confirmResult.pid}`);
+    }
     await psql.recordWorkerLockEvidence(loserName, { loserActivity, exactLocks });
 
     const state = await observerJson(psql, `
@@ -448,40 +453,73 @@ export async function runB({ psql, fixtures, barriers, runId }) {
         'ride',(SELECT row_to_json(r) FROM public.rides r WHERE id='${ids.ride}'),
         'settlement',(SELECT row_to_json(s) FROM public.settlements s WHERE id='${settlementId}'::uuid),
         'allocations',(SELECT json_agg(row_to_json(a)) FROM public.settlement_allocations a WHERE settlement_id='${settlementId}'::uuid),
-        'ledger',(SELECT json_agg(row_to_json(l)) FROM public.ledger_entries l WHERE group_id='${ids.group}'),
-        'notifications',(SELECT json_agg(row_to_json(n)) FROM public.notifications n WHERE group_id='${ids.group}')
+        'ledger',(SELECT json_agg(row_to_json(l) ORDER BY l.created_at, l.id) FROM public.ledger_entries l WHERE group_id='${ids.group}'),
+        'notifications',(SELECT json_agg(row_to_json(n) ORDER BY n.created_at, n.id) FROM public.notifications n WHERE group_id='${ids.group}')
       )::text
     `);
+    const ledger = await ledgerSnapshot(psql, ids);
+    const balances = deriveBalances(ledger, [ids.payerMember, ids.recipientMember]);
+    requireEqual(balances.sum, '0', `B ${order} ledger zero-sum`);
+
+    const reqNotif = state.notifications.find((n) => n.notification_type === 'PAYMENT_CONFIRMATION_REQUESTED');
+    if (!reqNotif) throw new Error(`B ${order}: PAYMENT_CONFIRMATION_REQUESTED missing`);
+
     if (order === 'confirm-first') {
       requireEqual(confirmResult.exitCode, 0, 'B confirm-first confirmation');
       requireEqual(cancelResult.exitCode, 0, 'B confirm-first cancellation');
+      const confirmPayload = JSON.parse(lastOutputLine(confirmResult.stdout));
+      const cancelPayload = JSON.parse(lastOutputLine(cancelResult.stdout));
+      requireEqual(confirmPayload.status, 'CONFIRMED', 'B confirm-first confirm payload status');
+      requireEqual(cancelPayload.status, 'CANCELLED', 'B confirm-first cancel payload status');
+      requireEqual(cancelPayload.rejected_pending_settlements, 0, 'B confirm-first rejected_pending_settlements');
       requireEqual(state.ride.status, 'CANCELLED', 'B confirm-first ride');
       requireEqual(state.settlement.status, 'CONFIRMED', 'B confirm-first settlement');
       requireCount(state.allocations?.length ?? 0, 1, 'B confirm-first allocations');
       requireEqual(state.allocations[0].allocation_state, 'CONFIRMED', 'B confirm-first allocation state');
+      requireEqual(Number(state.allocations[0].amount_paise), 10000, 'B confirm-first allocation amount');
       requireCount(state.ledger.length, 3, 'B confirm-first ledger');
       requireCount(state.notifications.length, 2, 'B confirm-first notifications');
       requireCount(state.ledger.filter((entry) => entry.type === 'RIDE_REVERSAL').length, 1, 'B confirm-first reversal');
       requireCount(state.ledger.filter((entry) => entry.type === 'SETTLEMENT_CONFIRMED').length, 1, 'B confirm-first confirmed entry');
+      requireEqual(reqNotif.status, 'CONFIRMED', 'B confirm-first request notification status');
+      requireCount(state.notifications.filter((entry) => entry.notification_type === 'PAYMENT_CONFIRMED' && entry.status === 'CONFIRMED').length, 1, 'B confirm-first confirmed notification');
+      requireEqual(balances.balances[ids.payerMember], '10000', 'B confirm-first payer overpayment credit balance');
+      requireEqual(balances.balances[ids.recipientMember], '-10000', 'B confirm-first recipient refund-due balance');
     } else {
       requireEqual(cancelResult.exitCode, 0, 'B cancel-first cancellation');
       requireEqual(confirmResult.exitCode, 1, 'B cancel-first confirmation failure');
       requireEqual(confirmResult.sqlState, 'P0409', 'B cancel-first confirmation SQLSTATE');
+      if (!String(confirmResult.stderr ?? '').includes('SETTLEMENT_NOT_PENDING')) {
+        throw new Error(`B cancel-first expected SETTLEMENT_NOT_PENDING, got: ${confirmResult.stderr}`);
+      }
+      const cancelPayload = JSON.parse(lastOutputLine(cancelResult.stdout));
+      requireEqual(cancelPayload.status, 'CANCELLED', 'B cancel-first cancel payload status');
+      requireEqual(cancelPayload.rejected_pending_settlements, 1, 'B cancel-first rejected_pending_settlements');
       requireEqual(state.ride.status, 'CANCELLED', 'B cancel-first ride');
       requireEqual(state.settlement.status, 'REJECTED', 'B cancel-first settlement');
+      if (!String(state.settlement.confirmation_idempotency_key ?? '').startsWith('void:')) {
+        throw new Error(`B cancel-first expected void: confirmation_idempotency_key, got ${state.settlement.confirmation_idempotency_key}`);
+      }
       requireCount(state.allocations?.length ?? 0, 1, 'B cancel-first allocations');
       requireEqual(state.allocations[0].allocation_state, 'RELEASED', 'B cancel-first allocation state');
+      requireEqual(Number(state.allocations[0].amount_paise), 10000, 'B cancel-first allocation amount');
       requireCount(state.ledger.length, 2, 'B cancel-first ledger');
       requireCount(state.notifications.length, 2, 'B cancel-first notifications');
       requireCount(state.ledger.filter((entry) => entry.type === 'RIDE_REVERSAL').length, 1, 'B cancel-first reversal');
-      requireCount(state.notifications.filter((entry) => entry.notification_type === 'PAYMENT_REJECTED').length, 1, 'B cancel-first rejection notification');
+      requireEqual(reqNotif.status, 'REJECTED', 'B cancel-first request notification status');
+      const rejNotifs = state.notifications.filter((entry) => entry.notification_type === 'PAYMENT_REJECTED');
+      requireCount(rejNotifs.length, 1, 'B cancel-first rejection notification');
+      requireEqual(rejNotifs[0].status, 'REJECTED', 'B cancel-first rejection notification status');
+      requireEqual(balances.balances[ids.payerMember], '0', 'B cancel-first payer settled zero balance');
+      requireEqual(balances.balances[ids.recipientMember], '0', 'B cancel-first recipient settled zero balance');
     }
     results[order] = {
       ids,
       settlementId,
       confirmResult,
       cancelResult,
-      lockEvidence: { loserActivity, exactLocks },
+      lockEvidence: { loserActivity, exactLocks, gateKey },
+      balances,
       state,
     };
   }
@@ -656,15 +694,17 @@ export async function runD({ psql, fixtures, barriers, runId }) {
 }
 
 export async function runE({ psql, fixtures, barriers, runId }) {
+  const shortRun = String(runId).slice(0, 12);
   const results = {};
   for (const winner of ['confirm', 'reject']) {
-    const ids = await fixtures.createBase({ name: `P57-E-${winner}-${runId}`, rideDebtPaise: 10000 });
-    const settlementId = await reportAndSettle(psql, fixtures, ids, runId, `E-${winner}`);
+    const shortWinner = winner === 'confirm' ? 'cfm' : 'rej';
+    const ids = await fixtures.createBase({ name: `P57-E-${winner}-${shortRun}`, rideDebtPaise: 10000 });
+    const settlementId = await reportAndSettle(psql, fixtures, ids, runId, `E-${shortWinner}`);
     const fixtureId = `p57-E-${winner}-${runId}`;
     const gateKey = await barriers.arm(fixtureId, 'settlement_update', settlementId);
-    const gateName = `p57-${runId}-E-${winner}-GATE`;
-    const confirmName = `p57-${runId}-E-${winner}-confirm`;
-    const rejectName = `p57-${runId}-E-${winner}-reject`;
+    const gateName = `p57-${shortRun}-E-${shortWinner}-GATE`;
+    const confirmName = `p57-${shortRun}-E-${shortWinner}-cfm`;
+    const rejectName = `p57-${shortRun}-E-${shortWinner}-rej`;
     const winnerName = winner === 'confirm' ? confirmName : rejectName;
     const loserName = winner === 'confirm' ? rejectName : confirmName;
 
@@ -685,6 +725,7 @@ export async function runE({ psql, fixtures, barriers, runId }) {
           })
         : fixtures.rejectPayment({
             ids, settlementId, key: `p57-E-reject-${winner}-${runId}`, applicationName: rejectName,
+            note: 'P57 reject',
           });
       if (!(await barriers.waitUntilReached(fixtureId, winnerName, gateName))) {
         throw new Error(`E ${winner}: test gate did not prove exact winner/holder relationship`);
@@ -692,6 +733,7 @@ export async function runE({ psql, fixtures, barriers, runId }) {
       loserPromise = winner === 'confirm'
         ? fixtures.rejectPayment({
             ids, settlementId, key: `p57-E-reject-${winner}-${runId}`, applicationName: rejectName,
+            note: 'P57 reject',
           })
         : fixtures.confirmPayment({
             ids, settlementId, key: `p57-E-confirm-${winner}-${runId}`, applicationName: confirmName,
@@ -725,6 +767,9 @@ export async function runE({ psql, fixtures, barriers, runId }) {
     requireEqual(gateHolder.exitCode, 0, `E ${winner} gate holder exit`);
     requireWorkerCompleted(confirm, `E ${winner} confirm`);
     requireWorkerCompleted(reject, `E ${winner} reject`);
+    if (confirm.pid === reject.pid) {
+      throw new Error(`E ${winner}: expected distinct backend PIDs, got ${confirm.pid}`);
+    }
     await psql.recordWorkerLockEvidence(loserName, { loserActivity, exactLocks });
 
     const winningWorker = winner === 'confirm' ? confirm : reject;
@@ -732,31 +777,62 @@ export async function runE({ psql, fixtures, barriers, runId }) {
     requireEqual(winningWorker.exitCode, 0, `E ${winner} winner`);
     requireEqual(losingWorker.exitCode, 1, `E ${winner} loser exit`);
     requireEqual(losingWorker.sqlState, 'P0409', `E ${winner} loser SQLSTATE`);
+    if (!String(losingWorker.stderr ?? '').includes('SETTLEMENT_NOT_PENDING')) {
+      throw new Error(`E ${winner} expected SETTLEMENT_NOT_PENDING, got: ${losingWorker.stderr}`);
+    }
+    const winnerPayload = JSON.parse(lastOutputLine(winningWorker.stdout));
 
     const state = await observerJson(psql, `
       SELECT json_build_object(
         'settlement',(SELECT status FROM public.settlements WHERE id='${settlementId}'::uuid),
+        'confirmation_key',(SELECT confirmation_idempotency_key FROM public.settlements WHERE id='${settlementId}'::uuid),
         'allocation',(SELECT allocation_state FROM public.settlement_allocations WHERE settlement_id='${settlementId}'::uuid LIMIT 1),
+        'allocation_amount',(SELECT amount_paise FROM public.settlement_allocations WHERE settlement_id='${settlementId}'::uuid LIMIT 1),
         'ledger',(SELECT count(*) FROM public.ledger_entries WHERE settlement_id='${settlementId}'::uuid),
-        'notifications',(SELECT json_agg(notification_type) FROM public.notifications WHERE settlement_id='${settlementId}'::uuid)
+        'notifications',(SELECT json_agg(json_build_object('type',notification_type,'status',status,'note',note) ORDER BY created_at, id) FROM public.notifications WHERE settlement_id='${settlementId}'::uuid)
       )::text
     `);
+    const ledger = await ledgerSnapshot(psql, ids);
+    const balances = deriveBalances(ledger, [ids.payerMember, ids.recipientMember]);
+    requireEqual(balances.sum, '0', `E ${winner} ledger zero-sum`);
+
+    const reqNotif = state.notifications.find((n) => n.type === 'PAYMENT_CONFIRMATION_REQUESTED');
+    if (!reqNotif) throw new Error(`E ${winner}: PAYMENT_CONFIRMATION_REQUESTED missing`);
+
     if (winner === 'confirm') {
+      requireEqual(winnerPayload.status, 'CONFIRMED', 'E confirm-winner payload status');
       requireEqual(state.settlement, 'CONFIRMED', 'E confirm-winner settlement');
       requireEqual(state.allocation, 'CONFIRMED', 'E confirm-winner allocation');
+      requireEqual(Number(state.allocation_amount), 6000, 'E confirm-winner allocation amount');
       requireCount(state.ledger, 1, 'E confirm-winner ledger');
       requireCount(state.notifications.length, 2, 'E confirm-winner notification count');
-      requireCount(state.notifications.filter((type) => type === 'PAYMENT_CONFIRMATION_REQUESTED').length, 1, 'E confirmation request notification');
-      requireCount(state.notifications.filter((type) => type === 'PAYMENT_CONFIRMED').length, 1, 'E confirmed terminal notification');
+      requireEqual(reqNotif.status, 'CONFIRMED', 'E confirm-winner request notification status');
+      requireCount(state.notifications.filter((n) => n.type === 'PAYMENT_CONFIRMED' && n.status === 'CONFIRMED').length, 1, 'E confirmed terminal notification');
+      requireEqual(balances.balances[ids.payerMember], '-4000', 'E confirm-winner payer balance');
+      requireEqual(balances.balances[ids.recipientMember], '4000', 'E confirm-winner recipient balance');
     } else {
+      requireEqual(winnerPayload.status, 'REJECTED', 'E reject-winner payload status');
       requireEqual(state.settlement, 'REJECTED', 'E reject-winner settlement');
       requireEqual(state.allocation, 'RELEASED', 'E reject-winner allocation');
+      requireEqual(Number(state.allocation_amount), 6000, 'E reject-winner allocation amount');
       requireCount(state.ledger, 0, 'E reject-winner ledger');
       requireCount(state.notifications.length, 2, 'E reject-winner notification count');
-      requireCount(state.notifications.filter((type) => type === 'PAYMENT_CONFIRMATION_REQUESTED').length, 1, 'E rejection request notification');
-      requireCount(state.notifications.filter((type) => type === 'PAYMENT_REJECTED').length, 1, 'E rejected terminal notification');
+      requireEqual(reqNotif.status, 'REJECTED', 'E reject-winner request notification status');
+      const eRejNotifs = state.notifications.filter((n) => n.type === 'PAYMENT_REJECTED' && n.status === 'REJECTED');
+      requireCount(eRejNotifs.length, 1, 'E rejected terminal notification');
+      requireEqual(eRejNotifs[0].note, 'P57 reject', 'E reject-winner note');
+      requireEqual(balances.balances[ids.payerMember], '-10000', 'E reject-winner payer balance');
+      requireEqual(balances.balances[ids.recipientMember], '10000', 'E reject-winner recipient balance');
     }
-    results[winner] = { ids, settlementId, confirm, reject, lockEvidence: { loserActivity, exactLocks }, state };
+    results[winner] = {
+      ids,
+      settlementId,
+      confirm,
+      reject,
+      lockEvidence: { loserActivity, exactLocks, gateKey },
+      balances,
+      state,
+    };
   }
   return {
     status: 'PASS',
@@ -979,5 +1055,179 @@ export async function runG({ psql, fixtures, runId }) {
     directPermissionAttempts,
     privilegedTriggerAttempts,
     notificationTypes,
+  };
+}
+
+export async function runH({ psql, fixtures, barriers, runId }) {
+  const shortRun = String(runId).slice(0, 12);
+  const results = {};
+  for (const order of ['reject-first', 'cancel-first']) {
+    const shortOrder = order === 'reject-first' ? 'r1' : 'x1';
+    const ids = await fixtures.createBase({ name: `P57-H-${order}-${shortRun}`, rideDebtPaise: 10000 });
+    const report = await fixtures.reportPayment({
+      ids, amountPaise: 10000, key: `p57-H-${order}-report-${runId}`,
+      applicationName: `p57-${shortRun}-H-${shortOrder}-rpt`,
+    });
+    requireWorkerCompleted(report, `H ${order} report`);
+    requireEqual(report.exitCode, 0, `H ${order} report`);
+    const settlementId = await fixtures.getSettlementId(ids);
+    requireEqual(settlementId.length, 36, `H ${order} settlement id`);
+
+    const fixtureId = `p57-H-${order}-${runId}`;
+    const gateKey = await barriers.arm(fixtureId, 'settlement_update', settlementId);
+    const rejectName = `p57-${shortRun}-H-${shortOrder}-rej`;
+    const cancelName = `p57-${shortRun}-H-${shortOrder}-cxl`;
+    const gateName = `p57-${shortRun}-H-${shortOrder}-GATE`;
+    const winnerName = order === 'reject-first' ? rejectName : cancelName;
+    const loserName = order === 'reject-first' ? cancelName : rejectName;
+
+    let gateHolderPromise;
+    let winnerPromise;
+    let loserPromise;
+    let loserActivity;
+    let exactLocks;
+    let trySucceeded = false;
+    try {
+      gateHolderPromise = barriers.startGateHolder(fixtureId, gateName);
+      if (!(await barriers.waitForGateHolder(fixtureId, gateName, gateKey))) {
+        throw new Error(`H ${order}: test gate holder did not acquire gate lock before winner start`);
+      }
+      winnerPromise = order === 'reject-first'
+        ? fixtures.rejectPayment({
+            ids, settlementId, key: `p57-H-reject-${order}-${runId}`,
+            applicationName: rejectName,
+            note: 'P57 reject',
+          })
+        : fixtures.cancelRide({
+            ids, key: `p57-H-cancel-${order}-${runId}`,
+            applicationName: cancelName,
+          });
+      if (!(await barriers.waitUntilReached(fixtureId, winnerName, gateName))) {
+        throw new Error(`H ${order}: test gate did not prove exact winner/holder relationship`);
+      }
+      loserPromise = order === 'reject-first'
+        ? fixtures.cancelRide({
+            ids, key: `p57-H-cancel-${order}-${runId}`,
+            applicationName: cancelName,
+          })
+        : fixtures.rejectPayment({
+            ids, settlementId, key: `p57-H-reject-${order}-${runId}`,
+            applicationName: rejectName,
+            note: 'P57 reject',
+          });
+      loserActivity = await waitForBlockingPid(barriers, loserName, 30_000);
+      exactLocks = await waitForExactAdvisoryBlocker(barriers, loserName, winnerName, ids.group, 30_000);
+      if (!exactLocks?.valid) {
+        throw new Error(`H ${order}: exact production advisory-lock blocker evidence missing`);
+      }
+      await barriers.release(fixtureId);
+      trySucceeded = true;
+    } finally {
+      await cleanupBarrierAndProcesses(
+        barriers,
+        psql,
+        fixtureId,
+        [winnerPromise, loserPromise, gateHolderPromise],
+        [winnerName, loserName, gateName],
+        { trySucceeded },
+      );
+    }
+
+    let rejectResult;
+    let cancelResult;
+    let gateHolder;
+    if (order === 'reject-first') {
+      [rejectResult, cancelResult, gateHolder] = await Promise.all([winnerPromise, loserPromise, gateHolderPromise]);
+    } else {
+      [rejectResult, cancelResult, gateHolder] = await Promise.all([loserPromise, winnerPromise, gateHolderPromise]);
+    }
+    await assertBarrierDidNotTimeOut(barriers, fixtureId, `H ${order} gate`);
+    requireWorkerCompleted(gateHolder, `H ${order} gate holder`);
+    requireEqual(gateHolder.exitCode, 0, `H ${order} gate holder exit`);
+    requireWorkerCompleted(rejectResult, `H ${order} reject`);
+    requireWorkerCompleted(cancelResult, `H ${order} cancel`);
+    if (rejectResult.pid === cancelResult.pid) {
+      throw new Error(`H ${order}: expected distinct backend PIDs, got ${rejectResult.pid}`);
+    }
+    await psql.recordWorkerLockEvidence(loserName, { loserActivity, exactLocks });
+
+    const state = await observerJson(psql, `
+      SELECT json_build_object(
+        'ride',(SELECT row_to_json(r) FROM public.rides r WHERE id='${ids.ride}'),
+        'settlement',(SELECT row_to_json(s) FROM public.settlements s WHERE id='${settlementId}'::uuid),
+        'allocations',(SELECT json_agg(row_to_json(a)) FROM public.settlement_allocations a WHERE settlement_id='${settlementId}'::uuid),
+        'ledger',(SELECT json_agg(row_to_json(l) ORDER BY l.created_at, l.id) FROM public.ledger_entries l WHERE group_id='${ids.group}'),
+        'notifications',(SELECT json_agg(row_to_json(n) ORDER BY n.created_at, n.id) FROM public.notifications n WHERE group_id='${ids.group}')
+      )::text
+    `);
+    const ledger = await ledgerSnapshot(psql, ids);
+    const balances = deriveBalances(ledger, [ids.payerMember, ids.recipientMember]);
+    requireEqual(balances.sum, '0', `H ${order} ledger zero-sum`);
+    requireEqual(balances.balances[ids.payerMember], '0', `H ${order} payer settled zero balance`);
+    requireEqual(balances.balances[ids.recipientMember], '0', `H ${order} recipient settled zero balance`);
+
+    requireEqual(state.ride.status, 'CANCELLED', `H ${order} ride`);
+    requireEqual(state.settlement.status, 'REJECTED', `H ${order} settlement`);
+    requireCount(state.allocations?.length ?? 0, 1, `H ${order} allocations`);
+    requireEqual(state.allocations[0].allocation_state, 'RELEASED', `H ${order} allocation state`);
+    requireEqual(Number(state.allocations[0].amount_paise), 10000, `H ${order} allocation amount`);
+    requireCount(state.ledger.length, 2, `H ${order} ledger`);
+    requireCount(state.ledger.filter((entry) => entry.type === 'RIDE_REVERSAL').length, 1, `H ${order} reversal`);
+    requireCount(state.ledger.filter((entry) => entry.type === 'SETTLEMENT_CONFIRMED').length, 0, `H ${order} no confirmed entry`);
+    requireCount(state.notifications.length, 2, `H ${order} notifications`);
+
+    const reqNotif = state.notifications.find((n) => n.notification_type === 'PAYMENT_CONFIRMATION_REQUESTED');
+    const rejNotif = state.notifications.find((n) => n.notification_type === 'PAYMENT_REJECTED');
+    if (!reqNotif || !rejNotif) throw new Error(`H ${order}: missing expected notifications`);
+    requireEqual(reqNotif.status, 'REJECTED', `H ${order} request notification status`);
+    requireEqual(rejNotif.status, 'REJECTED', `H ${order} rejection notification status`);
+
+    if (order === 'reject-first') {
+      requireEqual(rejectResult.exitCode, 0, 'H reject-first rejection');
+      requireEqual(cancelResult.exitCode, 0, 'H reject-first cancellation');
+      const rejectPayload = JSON.parse(lastOutputLine(rejectResult.stdout));
+      const cancelPayload = JSON.parse(lastOutputLine(cancelResult.stdout));
+      requireEqual(rejectPayload.status, 'REJECTED', 'H reject-first reject payload status');
+      requireEqual(cancelPayload.status, 'CANCELLED', 'H reject-first cancel payload status');
+      requireEqual(cancelPayload.rejected_pending_settlements, 0, 'H reject-first rejected_pending_settlements');
+      if (!String(state.settlement.confirmation_idempotency_key ?? '').startsWith('claim:')) {
+        throw new Error(`H reject-first expected claim: confirmation_idempotency_key, got ${state.settlement.confirmation_idempotency_key}`);
+      }
+      requireEqual(rejNotif.note, 'P57 reject', 'H reject-first rejection note');
+    } else {
+      requireEqual(cancelResult.exitCode, 0, 'H cancel-first cancellation');
+      requireEqual(rejectResult.exitCode, 1, 'H cancel-first rejection failure');
+      requireEqual(rejectResult.sqlState, 'P0409', 'H cancel-first rejection SQLSTATE');
+      if (!String(rejectResult.stderr ?? '').includes('SETTLEMENT_NOT_PENDING')) {
+        throw new Error(`H cancel-first expected SETTLEMENT_NOT_PENDING, got: ${rejectResult.stderr}`);
+      }
+      const cancelPayload = JSON.parse(lastOutputLine(cancelResult.stdout));
+      requireEqual(cancelPayload.status, 'CANCELLED', 'H cancel-first cancel payload status');
+      requireEqual(cancelPayload.rejected_pending_settlements, 1, 'H cancel-first rejected_pending_settlements');
+      if (!String(state.settlement.confirmation_idempotency_key ?? '').startsWith('void:')) {
+        throw new Error(`H cancel-first expected void: confirmation_idempotency_key, got ${state.settlement.confirmation_idempotency_key}`);
+      }
+      if (!String(rejNotif.note ?? '').includes('Automatically voided because ride')) {
+        throw new Error(`H cancel-first expected auto-void note, got ${rejNotif.note}`);
+      }
+    }
+
+    results[order] = {
+      ids,
+      settlementId,
+      rejectResult,
+      cancelResult,
+      lockEvidence: { loserActivity, exactLocks, gateKey },
+      balances,
+      state,
+    };
+  }
+  return {
+    status: 'PASS',
+    ...results,
+    lockEvidence: {
+      'reject-first': results['reject-first'].lockEvidence,
+      'cancel-first': results['cancel-first'].lockEvidence,
+    },
   };
 }

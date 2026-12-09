@@ -3,6 +3,13 @@ import pg from 'pg';
 
 const { Client } = pg;
 
+export const AUTHORIZED_DISPOSABLE_REF = 'kofundhejbubpvspllhf';
+export const FORBIDDEN_PRODUCTION_REF = 'kofhqrljewzcplsmetdn';
+
+export function normalizeApplicationName(applicationName) {
+  return String(applicationName || 'bharde-p57-observer').slice(0, 63);
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -140,15 +147,20 @@ export async function parseAndValidateSupabaseTarget(connectionString, {
     throw new Error('PostgreSQL connection URL is missing host');
   }
 
-  if (port === 6543 || pgbouncer === 'true') {
+  if (port === 6543 || pgbouncer === 'true' || !Number.isInteger(port) || (port !== 5432 && !allowNonSslLocalhost)) {
     throw new Error(
-      'Transaction-mode pooler (port 6543 / pgbouncer=true) is unsupported for Phase 5.7. Use a direct (db.<ref>.supabase.co:5432) or session-mode (port 5432) connection.',
+      'Transaction-mode pooler (port 6543 / pgbouncer=true) or non-5432 ports are unsupported for Phase 5.7. Use a direct (db.<ref>.supabase.co:5432) or session-mode (port 5432) connection.',
     );
   }
 
+  const normalizedHost = host.toLowerCase();
+  const effectiveForbidden = new Set([FORBIDDEN_PRODUCTION_REF, ...forbiddenRefs.map((r) => String(r).toLowerCase())]);
   const projectRef = extractSupabaseProjectRef(parsed);
-  if (projectRef && forbiddenRefs.includes(projectRef)) {
-    throw new Error(`Refusing execution against forbidden/production project ref: ${projectRef}`);
+  if (
+    (projectRef && effectiveForbidden.has(projectRef.toLowerCase()))
+    || Array.from(effectiveForbidden).some((ref) => normalizedHost.includes(ref) || user.toLowerCase().includes(ref) || database.toLowerCase().includes(ref))
+  ) {
+    throw new Error(`Refusing execution against forbidden/production project ref: ${projectRef ?? FORBIDDEN_PRODUCTION_REF}`);
   }
 
   if (!approvedRef || !String(approvedRef).trim()) {
@@ -231,9 +243,10 @@ export class SupabasePgAdapter {
   }
 
   createClient({ applicationName, statementTimeoutMs } = {}) {
+    const normalizedApp = normalizeApplicationName(applicationName);
     return new Client({
       ...this.clientConfig,
-      application_name: applicationName || 'bharde-p57-observer',
+      application_name: normalizedApp,
       connectionTimeoutMillis: 20_000,
       ...(statementTimeoutMs ? { statement_timeout: statementTimeoutMs } : {}),
     });
@@ -244,7 +257,7 @@ export class SupabasePgAdapter {
     if (applicationName) {
       await client.query(
         "SELECT set_config('application_name', $1, false)",
-        [String(applicationName).slice(0, 63)],
+        [normalizeApplicationName(applicationName)],
       );
     }
   }
@@ -588,10 +601,11 @@ export class SupabasePgAdapter {
   }
 
   async findBackends(applicationName) {
+    const normalized = normalizeApplicationName(applicationName);
     const result = await this.query(
       `SELECT pid::text FROM pg_stat_activity
        WHERE application_name = $1 AND pid <> pg_backend_pid() ORDER BY pid LIMIT 10`,
-      { params: [String(applicationName)], applicationName: 'bharde-p57-find-backends' },
+      { params: [normalized], applicationName: 'bharde-p57-find-backends' },
     );
     if (result.exitCode !== 0) {
       return { status: 'QUERY_FAILED', pids: [], error: result.error ?? result.stderr };
@@ -614,11 +628,12 @@ export class SupabasePgAdapter {
   }
 
   async cancelBackendByExactIdentity(applicationName, pid) {
+    const normalized = normalizeApplicationName(applicationName);
     const result = await this.query(
       `SELECT pg_terminate_backend(pid)::text
        FROM pg_stat_activity
        WHERE pid = $1 AND application_name = $2`,
-      { params: [pid, String(applicationName)], applicationName: 'bharde-p57-terminate' },
+      { params: [pid, normalized], applicationName: 'bharde-p57-terminate' },
     );
     return {
       exitCode: result.exitCode,
@@ -628,11 +643,12 @@ export class SupabasePgAdapter {
   }
 
   async verifyBackendGone(applicationName, pid) {
+    const normalized = normalizeApplicationName(applicationName);
     for (let attempt = 0; attempt < 30; attempt += 1) {
       const result = await this.query(
         `SELECT count(*)::text FROM pg_stat_activity
          WHERE pid = $1 AND application_name = $2`,
-        { params: [pid, String(applicationName)], applicationName: 'bharde-p57-verify-gone' },
+        { params: [pid, normalized], applicationName: 'bharde-p57-verify-gone' },
       );
       if (result.exitCode === 0 && result.stdout.trim() === '0') return true;
       await sleep(100);

@@ -3,9 +3,23 @@ export class BarrierCoordinator {
     this.psql = psql;
   }
 
+  _appName(name) {
+    return String(name ?? '').slice(0, 63);
+  }
+
   async install() {
     const sql = `
       CREATE SCHEMA IF NOT EXISTS phase5_7;
+      REVOKE ALL ON SCHEMA phase5_7 FROM PUBLIC, anon, authenticated;
+      CREATE TABLE IF NOT EXISTS phase5_7.worker_ledger (
+        application_name text PRIMARY KEY,
+        pid bigint,
+        started_at timestamptz,
+        completed_at timestamptz,
+        exit_code integer,
+        sqlstate text,
+        evidence jsonb
+      );
       CREATE TABLE IF NOT EXISTS phase5_7.barriers (
         fixture_id text PRIMARY KEY,
         event text NOT NULL,
@@ -267,7 +281,7 @@ export class BarrierCoordinator {
   }
 
   async waitForGateHolder(fixtureId, holderApplicationName, gateKey, timeoutMs = 30_000) {
-    const escapedHolder = String(holderApplicationName).replaceAll("'", "''");
+    const escapedHolder = this._appName(holderApplicationName).replaceAll("'", "''");
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const gateText = await this.getGate(fixtureId);
@@ -312,12 +326,13 @@ export class BarrierCoordinator {
   }
 
   async waitForWorkerApplication(applicationName, timeoutMs = 30_000) {
+    const escapedApp = this._appName(applicationName).replaceAll("'", "''");
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const result = await this.psql.query(`
         SELECT pid::text||'|'||COALESCE(wait_event_type,'')||'|'||COALESCE(wait_event,'')||'|'||COALESCE(pg_blocking_pids(pid)::text,'{}')
         FROM pg_stat_activity
-        WHERE application_name='${String(applicationName).replaceAll("'", "''")}'
+        WHERE application_name='${escapedApp}'
         LIMIT 1
       `);
       if (result.exitCode === 0 && result.stdout.trim()) return result.stdout.trim();
@@ -327,7 +342,7 @@ export class BarrierCoordinator {
   }
 
   async exactAdvisoryEvidence(applicationNames, groupId) {
-    const names = applicationNames.map((name) => `'${String(name).replaceAll("'", "''")}'`).join(',');
+    const names = applicationNames.map((name) => `'${this._appName(name).replaceAll("'", "''")}'`).join(',');
     const sql = `
       WITH k AS (SELECT hashtextextended('${String(groupId).replaceAll("'", "''")}'::text,0) AS key)
       SELECT json_agg(row_to_json(q))::text
@@ -351,8 +366,10 @@ export class BarrierCoordinator {
   }
 
   async validateExactAdvisoryBlocker(waiterApplicationName, holderApplicationName, groupId) {
-    const names = [waiterApplicationName, holderApplicationName]
-      .map((name) => `'${String(name).replaceAll("'", "''")}'`)
+    const waiterNorm = this._appName(waiterApplicationName);
+    const holderNorm = this._appName(holderApplicationName);
+    const names = [waiterNorm, holderNorm]
+      .map((name) => `'${name.replaceAll("'", "''")}'`)
       .join(',');
     const escapedGroup = String(groupId).replaceAll("'", "''");
     const result = await this.psql.query(`
@@ -384,11 +401,11 @@ export class BarrierCoordinator {
     }
     if (!Array.isArray(rows)) return null;
     const holder = rows.find((row) =>
-      row.application_name === holderApplicationName
+      row.application_name === holderNorm
       && row.granted === true,
     );
     const waiter = rows.find((row) =>
-      row.application_name === waiterApplicationName
+      row.application_name === waiterNorm
       && row.granted === false
       && row.wait_event_type === 'Lock'
       && row.wait_event === 'advisory',
@@ -400,8 +417,8 @@ export class BarrierCoordinator {
   }
 
   async exactInFlightIdempotencyEvidence(w1ApplicationName, w2ApplicationName, groupId) {
-    const escapedW1 = String(w1ApplicationName).replaceAll("'", "''");
-    const escapedW2 = w2ApplicationName ? String(w2ApplicationName).replaceAll("'", "''") : null;
+    const escapedW1 = this._appName(w1ApplicationName).replaceAll("'", "''");
+    const escapedW2 = w2ApplicationName ? this._appName(w2ApplicationName).replaceAll("'", "''") : null;
     const escapedGroup = String(groupId).replaceAll("'", "''");
     const result = await this.psql.query(`
       WITH k AS (
@@ -555,8 +572,8 @@ export class BarrierCoordinator {
 
   async exactGateEvidence(fixtureId, workerApplicationName, holderApplicationName, gateKey) {
     const escapedFixture = String(fixtureId).replaceAll("'", "''");
-    const escapedWorker = String(workerApplicationName).replaceAll("'", "''");
-    const escapedHolder = String(holderApplicationName).replaceAll("'", "''");
+    const escapedWorker = this._appName(workerApplicationName).replaceAll("'", "''");
+    const escapedHolder = this._appName(holderApplicationName).replaceAll("'", "''");
     const result = await this.psql.query(`
       WITH gate AS (
         SELECT ${gateKey}::bigint AS key
@@ -615,7 +632,7 @@ export class BarrierCoordinator {
     return { valid: true, evidence };
   }
 
-  async remove() {
+  async remove({ dropSchema = false } = {}) {
     const sql = `
       DROP TRIGGER IF EXISTS p57_settlement_insert_barrier ON public.settlements;
       DROP TRIGGER IF EXISTS p57_settlement_update_barrier ON public.settlements;
@@ -623,7 +640,7 @@ export class BarrierCoordinator {
       DROP FUNCTION IF EXISTS phase5_7.trg_settlement_insert_barrier();
       DROP FUNCTION IF EXISTS phase5_7.trg_settlement_update_barrier();
       DROP FUNCTION IF EXISTS phase5_7.trg_ledger_failure();
-      DELETE FROM phase5_7.barriers;
+      ${dropSchema ? 'DROP SCHEMA IF EXISTS phase5_7 CASCADE;' : 'DELETE FROM phase5_7.barriers;'}
     `;
     const result = await this.psql.query(sql);
     if (result.exitCode !== 0) throw new Error(`Barrier instrumentation removal failed: ${result.error ?? result.stderr}`);
@@ -635,7 +652,8 @@ export class BarrierCoordinator {
             'p57_settlement_update_barrier',
             'p57_ledger_failure'
           )),
-        'barrier_rows',(SELECT count(*) FROM phase5_7.barriers)
+        'barrier_rows',${dropSchema ? '0' : '(SELECT count(*) FROM phase5_7.barriers)'},
+        'schema_exists',EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='phase5_7')
       )::text
     `);
     if (absent.exitCode !== 0) throw new Error(`Barrier removal could not be verified`);
@@ -645,7 +663,7 @@ export class BarrierCoordinator {
     } catch {
       throw new Error(`Barrier removal verification returned ambiguous data`);
     }
-    if (counts.triggers !== 0 || counts.barrier_rows !== 0) {
+    if (counts.triggers !== 0 || counts.barrier_rows !== 0 || (dropSchema && counts.schema_exists !== false)) {
       throw new Error(`Barrier instrumentation remains after removal`);
     }
   }
