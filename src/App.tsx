@@ -163,10 +163,26 @@ function App() {
     }
   }, [currentUserId]);
 
-  // Phase 2: Restore pre-launch pending UPI intent across reloads/restarts
+  // Phase 3: Track authenticated user for pending UPI intent and synchronize at render time
+  const [prevIntentUserId, setPrevIntentUserId] = useState<string | null>(currentUserId);
   const [pendingUpiIntent, setPendingUpiIntent] = useState<PendingUpiIntent | null>(() =>
     currentUserId ? loadPendingUpiIntent(currentUserId) : null,
   );
+
+  // Synchronously adjust pending UPI intent state during render when auth identity resolves,
+  // changes, or signs out. This eliminates any delayed appearance on cold boot or process restart.
+  if (prevIntentUserId !== currentUserId) {
+    setPrevIntentUserId(currentUserId);
+    setPendingUpiIntent(currentUserId ? loadPendingUpiIntent(currentUserId) : null);
+  }
+
+  const handleIntentLaunched = (intent: PendingUpiIntent) => {
+    setPendingUpiIntent(intent);
+  };
+
+  const handleIntentCleared = () => {
+    setPendingUpiIntent(null);
+  };
 
   const handleResolvePendingUpiIntentYes = async (intent: PendingUpiIntent) => {
     if (!currentUserId) return;
@@ -1394,6 +1410,8 @@ function App() {
                 }
                 onResolvePendingUpiIntentYes={handleResolvePendingUpiIntentYes}
                 onResolvePendingUpiIntentNo={handleResolvePendingUpiIntentNo}
+                onIntentLaunched={handleIntentLaunched}
+                onIntentCleared={handleIntentCleared}
               />
             ) : (
               <>

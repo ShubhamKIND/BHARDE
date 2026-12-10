@@ -89,6 +89,7 @@ describe('RecordPaymentModal — Recipient UPI & QR Data Flow Verification', () 
 
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     user = userEvent.setup();
   });
 
@@ -587,6 +588,7 @@ describe('RecordPaymentModal — UPI-1 Native Android Async Launch & Fallback', 
 
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     mockIsNativePlatform.mockReturnValue(true);
     mockGetPlatform.mockReturnValue('android');
     user = userEvent.setup();

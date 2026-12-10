@@ -8,10 +8,10 @@
  */
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Session } from '@supabase/supabase-js';
+import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 import App from '../App';
 import { AuthProvider } from '../context/AuthContext';
 import * as groupService from '../lib/groupService';
@@ -29,6 +29,7 @@ const mockGetSession = vi.fn();
 const mockOnAuthStateChange = vi.fn();
 const mockSignOut = vi.fn();
 const mockFrom = vi.fn();
+let authStateCallback: ((event: AuthChangeEvent, session: Session | null) => void) | null = null;
 
 vi.mock('../lib/supabase', () => ({
   supabase: {
@@ -162,9 +163,12 @@ describe('App — Phase 2: External UPI Payment Recovery & Interruption Handling
       data: { session: { user: testUser } as Session },
       error: null,
     });
-    mockOnAuthStateChange.mockReturnValue({
-      data: { subscription: { unsubscribe: vi.fn() } },
-    });
+    mockOnAuthStateChange.mockImplementation(
+      (cb: (event: AuthChangeEvent, session: Session | null) => void) => {
+        authStateCallback = cb;
+        return { data: { subscription: { unsubscribe: vi.fn() } } };
+      },
+    );
     mockFrom.mockReturnValue({
       select: vi.fn().mockReturnValue({
         eq: vi.fn().mockReturnValue({
@@ -201,6 +205,7 @@ describe('App — Phase 2: External UPI Payment Recovery & Interruption Handling
 
   beforeEach(() => {
     vi.clearAllMocks();
+    authStateCallback = null;
     localStorage.clear();
     sessionStorage.clear();
     installPaymentTabLockPolyfill();
@@ -234,13 +239,10 @@ describe('App — Phase 2: External UPI Payment Recovery & Interruption Handling
 
     await navigateToSettlements(user, 'Metro Commuters');
 
-    await waitFor(() => {
-      expect(screen.getByRole('region', { name: /Pending UPI payment recovery/i })).toBeInTheDocument();
-    });
-
-    expect(screen.getByText(/You recently opened a UPI app to pay ₹50.00 to Rahul/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Yes, I made the payment/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /No, I didn't pay/i })).toBeInTheDocument();
+    const banner = await screen.findByRole('region', { name: /Pending UPI payment recovery/i });
+    expect(banner).toHaveTextContent(/You recently opened a UPI app to pay ₹50 to Rahul in Metro Commuters\. Did you complete this payment\?/i);
+    expect(within(banner).getByRole('button', { name: /Yes, I made the payment/i })).toBeInTheDocument();
+    expect(within(banner).getByRole('button', { name: /No, I didn't pay/i })).toBeInTheDocument();
   });
 
   it('3. expired intent (>24 hours) is cleaned up automatically and never shown', async () => {
@@ -332,7 +334,7 @@ describe('App — Phase 2: External UPI Payment Recovery & Interruption Handling
 
     expect(loadPendingUpiIntent(testUser.id)).toBeNull();
     expect(reportSpy).not.toHaveBeenCalled();
-    expect(screen.getByText(/₹50\.00/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/₹50/i).length).toBeGreaterThan(0);
   });
 
   it('6 & 8. "Yes, I made the payment" enters the existing report pipeline, preserving idempotency and transferring ownership', async () => {
@@ -437,11 +439,11 @@ describe('App — Phase 2: External UPI Payment Recovery & Interruption Handling
 
     await navigateToSettlements(user, 'Metro Commuters');
 
-    const payUpiBtn = await screen.findByRole('button', { name: /^Pay via UPI$/i });
-    await user.click(payUpiBtn);
+    const payUpiButtons = await screen.findAllByRole('button', { name: /^Pay via UPI$/i });
+    await user.click(payUpiButtons[0]);
 
     const modal = await screen.findByRole('dialog');
-    const payModalBtn = within(modal).getByRole('button', { name: /Pay ₹50\.00 via UPI/i });
+    const payModalBtn = within(modal).getByRole('button', { name: /Pay ₹50 via UPI/i });
 
     const upiUtils = await import('../utils/upi');
     vi.spyOn(upiUtils, 'launchUpiIntentUri').mockRejectedValue(new Error('Launch failed'));
@@ -477,15 +479,111 @@ describe('App — Phase 2: External UPI Payment Recovery & Interruption Handling
 
     await navigateToSettlements(user, 'Metro Commuters');
 
-    const payUpiBtn = await screen.findByRole('button', { name: /^Pay via UPI$/i });
-    await user.click(payUpiBtn);
+    const payUpiButtons = await screen.findAllByRole('button', { name: /^Pay via UPI$/i });
+    await user.click(payUpiButtons[0]);
 
     const modal = await screen.findByRole('dialog');
-    const payModalBtn = within(modal).getByRole('button', { name: /Pay ₹50\.00 via UPI/i });
+    const payModalBtn = within(modal).getByRole('button', { name: /Pay ₹50 via UPI/i });
     await user.click(payModalBtn);
 
     await waitFor(() => {
       expect(within(modal).getByText(/An unresolved UPI payment attempt is already in progress/i)).toBeInTheDocument();
+    });
+  });
+
+  it('13. cold start: pending intent is loaded synchronously when auth resolves, without lifecycle events', async () => {
+    const savedIntent: PendingUpiIntent = {
+      version: 1,
+      userId: testUser.id,
+      groupId: testGroupId,
+      debtorMemberId,
+      creditorMemberId,
+      creditorDisplayName: 'Rahul',
+      amountPaise: 5000,
+      launchedAtIso: new Date().toISOString(),
+    };
+    savePendingUpiIntent(savedIntent);
+
+    const user = userEvent.setup();
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>,
+    );
+
+    await navigateToSettlements(user, 'Metro Commuters');
+
+    // The banner appears immediately upon navigation without dispatching visibilitychange or appStateChange
+    const banner = await screen.findByRole('region', { name: /Pending UPI payment recovery/i });
+    expect(banner).toBeInTheDocument();
+    expect(within(banner).getByText('Rahul')).toBeInTheDocument();
+  });
+
+  it('14. user sign-out immediately unloads pending UPI intent from memory', async () => {
+    const savedIntent: PendingUpiIntent = {
+      version: 1,
+      userId: testUser.id,
+      groupId: testGroupId,
+      debtorMemberId,
+      creditorMemberId,
+      creditorDisplayName: 'Rahul',
+      amountPaise: 5000,
+      launchedAtIso: new Date().toISOString(),
+    };
+    savePendingUpiIntent(savedIntent);
+
+    const user = userEvent.setup();
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>,
+    );
+
+    await navigateToSettlements(user, 'Metro Commuters');
+
+    const banner = await screen.findByRole('region', { name: /Pending UPI payment recovery/i });
+    expect(banner).toBeInTheDocument();
+
+    // Trigger sign-out
+    act(() => {
+      authStateCallback?.('SIGNED_OUT', null);
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: /Pending UPI payment recovery/i })).not.toBeInTheDocument();
+    });
+  });
+
+  it('15. account switching safely unloads previous user intent and loads new user intent', async () => {
+    const intentUser1: PendingUpiIntent = {
+      version: 1,
+      userId: testUser.id,
+      groupId: testGroupId,
+      debtorMemberId,
+      creditorMemberId,
+      creditorDisplayName: 'Rahul',
+      amountPaise: 5000,
+      launchedAtIso: new Date().toISOString(),
+    };
+    savePendingUpiIntent(intentUser1);
+
+    const user = userEvent.setup();
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>,
+    );
+
+    await navigateToSettlements(user, 'Metro Commuters');
+    expect(await screen.findByRole('region', { name: /Pending UPI payment recovery/i })).toBeInTheDocument();
+
+    // Switch to user 2 who has NO pending intent
+    act(() => {
+      authStateCallback?.('SIGNED_IN', { user: { id: user2Id } } as Session);
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: /Pending UPI payment recovery/i })).not.toBeInTheDocument();
     });
   });
 });

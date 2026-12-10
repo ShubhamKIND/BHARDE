@@ -89,6 +89,8 @@ interface GroupWorkspaceProps {
   pendingUpiIntent?: PendingUpiIntent | null;
   onResolvePendingUpiIntentYes?: (intent: PendingUpiIntent) => void;
   onResolvePendingUpiIntentNo?: () => void;
+  onIntentLaunched?: (intent: PendingUpiIntent) => void;
+  onIntentCleared?: () => void;
 }
 
 const GROUP_SECTIONS: { id: GroupSection; label: string }[] = [
@@ -152,6 +154,8 @@ export function GroupWorkspace({
   pendingUpiIntent = null,
   onResolvePendingUpiIntentYes,
   onResolvePendingUpiIntentNo,
+  onIntentLaunched,
+  onIntentCleared,
 }: GroupWorkspaceProps) {
   const [recordingDebt, setRecordingDebt] =
     useState<OutstandingDebtSummary | null>(null);
@@ -1604,6 +1608,8 @@ export function GroupWorkspace({
           mode={recordingMode}
           initialAmountPaise={recordingInitialAmountPaise}
           currentUserId={resolvedCurrentUserId}
+          onIntentLaunched={onIntentLaunched}
+          onIntentCleared={onIntentCleared}
           onClose={() => {
             setRecordingDebt(null);
             setRecordingInitialAmountPaise(undefined);
