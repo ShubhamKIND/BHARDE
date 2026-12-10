@@ -35,6 +35,7 @@ import { GroupChatPanel } from './GroupChatPanel';
 import { Modal } from './Modal';
 import { generateIdempotencyKey } from '../lib/groupService';
 import type { PendingPaymentSubmission } from '../utils/pendingPaymentSubmissions';
+import type { PendingUpiIntent } from '../utils/pendingUpiIntents';
 import { formatPaiseToInr as formatPendingPaise } from '../utils/money';
 import type { RefundObligationSummary } from '../utils/projections';
 
@@ -85,6 +86,9 @@ interface GroupWorkspaceProps {
   onRetryFinancials?: (groupId: string) => void;
   pendingPaymentSubmission?: PendingPaymentSubmission | null;
   onRetryPendingPayment?: () => void;
+  pendingUpiIntent?: PendingUpiIntent | null;
+  onResolvePendingUpiIntentYes?: (intent: PendingUpiIntent) => void;
+  onResolvePendingUpiIntentNo?: () => void;
 }
 
 const GROUP_SECTIONS: { id: GroupSection; label: string }[] = [
@@ -145,6 +149,9 @@ export function GroupWorkspace({
   onRetryFinancials,
   pendingPaymentSubmission = null,
   onRetryPendingPayment,
+  pendingUpiIntent = null,
+  onResolvePendingUpiIntentYes,
+  onResolvePendingUpiIntentNo,
 }: GroupWorkspaceProps) {
   const [recordingDebt, setRecordingDebt] =
     useState<OutstandingDebtSummary | null>(null);
@@ -390,6 +397,50 @@ export function GroupWorkspace({
           )}
         </div>
       )}
+
+      {/* Pending UPI Intent Recovery Banner */}
+      {pendingUpiIntent &&
+        pendingUpiIntent.groupId === group.id &&
+        !pendingPaymentSubmission && (
+          <div
+            role="region"
+            aria-label="Pending UPI payment recovery"
+            className="rounded-[var(--radius-card)] border border-[var(--border-default)] bg-[var(--bg-surface)] p-4 space-y-3 shadow-xs"
+          >
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-[var(--text-primary)]">
+                Recent UPI Payment Attempt
+              </p>
+              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                You recently opened a UPI app to pay{' '}
+                <span className="font-semibold text-[var(--text-primary)] font-[var(--font-numeric)]">
+                  {formatPendingPaise(pendingUpiIntent.amountPaise)}
+                </span>{' '}
+                to{' '}
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {pendingUpiIntent.creditorDisplayName}
+                </span>{' '}
+                in <span className="font-semibold text-[var(--text-primary)]">{group.name}</span>. Did you complete this payment?
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => onResolvePendingUpiIntentYes?.(pendingUpiIntent)}
+                className="inline-flex min-h-10 items-center justify-center rounded-[var(--radius-button)] bg-[var(--color-ink-black)] px-4 py-2 text-xs font-semibold text-[var(--color-card-white)] transition-opacity hover:opacity-90"
+              >
+                Yes, I made the payment
+              </button>
+              <button
+                type="button"
+                onClick={() => onResolvePendingUpiIntentNo?.()}
+                className="inline-flex min-h-10 items-center justify-center rounded-[var(--radius-button)] border border-[var(--border-default)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+              >
+                No, I didn&apos;t pay
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* Section Panels */}
       {activeSection === 'overview' && (
@@ -1552,6 +1603,7 @@ export function GroupWorkspace({
           members={groupMembers}
           mode={recordingMode}
           initialAmountPaise={recordingInitialAmountPaise}
+          currentUserId={resolvedCurrentUserId}
           onClose={() => {
             setRecordingDebt(null);
             setRecordingInitialAmountPaise(undefined);

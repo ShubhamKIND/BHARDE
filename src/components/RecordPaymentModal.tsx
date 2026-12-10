@@ -8,6 +8,12 @@ import {
   type ReceiverPaymentDetails,
 } from '../lib/paymentDetailsService';
 import { buildUpiIntentUri, launchUpiIntentUri, UpiLaunchError } from '../utils/upi';
+import {
+  savePendingUpiIntent,
+  clearPendingUpiIntent,
+  hasPendingUpiIntent,
+  type PendingUpiIntent,
+} from '../utils/pendingUpiIntents';
 import { Modal } from './Modal';
 
 export interface ReportPaymentFormPayload {
@@ -29,6 +35,9 @@ export interface RecordPaymentModalProps {
   members?: ReadonlyArray<GroupMember>;
   mode?: PaymentModalMode;
   initialAmountPaise?: number;
+  currentUserId?: string | null;
+  onIntentLaunched?: (intent: PendingUpiIntent) => void;
+  onIntentCleared?: () => void;
   onLaunchUpiUri?: (uri: string) => void | Promise<void>;
   onClose: () => void;
   onSubmit: (payload: ReportPaymentFormPayload) => void;
@@ -60,6 +69,9 @@ export function RecordPaymentModal({
   members = [],
   mode = 'DIRECT_UPI',
   initialAmountPaise,
+  currentUserId,
+  onIntentLaunched,
+  onIntentCleared,
   onLaunchUpiUri,
   onClose,
   onSubmit,
@@ -172,6 +184,18 @@ export function RecordPaymentModal({
       return;
     }
 
+    const effectiveUserId =
+      currentUserId ??
+      members.find((m) => m.id === debt.debtorMemberId)?.userId ??
+      null;
+
+    if (effectiveUserId && hasPendingUpiIntent(effectiveUserId)) {
+      setError(
+        'An unresolved UPI payment attempt is already in progress. Please confirm or resolve that attempt before starting a new one.',
+      );
+      return;
+    }
+
     let upiUri: string;
     try {
       upiUri = buildUpiIntentUri({
@@ -185,6 +209,27 @@ export function RecordPaymentModal({
       return;
     }
 
+    let savedIntent: PendingUpiIntent | null = null;
+    if (effectiveUserId) {
+      const intent: PendingUpiIntent = {
+        version: 1,
+        userId: effectiveUserId,
+        groupId,
+        debtorMemberId: debt.debtorMemberId,
+        creditorMemberId: debt.creditorMemberId,
+        creditorDisplayName: debt.creditorDisplayName,
+        amountPaise: parsedPaise,
+        launchedAtIso: new Date().toISOString(),
+      };
+      if (!savePendingUpiIntent(intent)) {
+        setError(
+          'The payment attempt could not be saved for recovery, so the UPI app was not opened.',
+        );
+        return;
+      }
+      savedIntent = intent;
+    }
+
     isLaunchingUpiRef.current = true;
     setError('');
     setIsLaunchingUpi(true);
@@ -196,9 +241,16 @@ export function RecordPaymentModal({
       } else {
         await launchUpiIntentUri(upiUri);
       }
+      if (savedIntent) {
+        onIntentLaunched?.(savedIntent);
+      }
       if (!isMountedRef.current) return;
       setFlowStep('return_prompt');
     } catch (err: unknown) {
+      if (effectiveUserId) {
+        clearPendingUpiIntent(effectiveUserId);
+        onIntentCleared?.();
+      }
       if (!isMountedRef.current) return;
       if (err instanceof UpiLaunchError) {
         setError(err.message);
@@ -262,6 +314,15 @@ export function RecordPaymentModal({
       return;
     }
 
+    const effectiveUserId =
+      currentUserId ??
+      members.find((m) => m.id === debt.debtorMemberId)?.userId ??
+      null;
+    if (effectiveUserId) {
+      clearPendingUpiIntent(effectiveUserId);
+      onIntentCleared?.();
+    }
+
     hasSubmittedRef.current = true;
     setError('');
     onSubmit({
@@ -277,6 +338,14 @@ export function RecordPaymentModal({
   };
 
   const handleReturnConfirmNo = () => {
+    const effectiveUserId =
+      currentUserId ??
+      members.find((m) => m.id === debt.debtorMemberId)?.userId ??
+      null;
+    if (effectiveUserId) {
+      clearPendingUpiIntent(effectiveUserId);
+      onIntentCleared?.();
+    }
     setError('');
     setFlowStep('form');
   };

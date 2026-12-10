@@ -82,6 +82,13 @@ import {
   PaymentTabLockError,
   withPaymentSubmissionLock,
 } from './utils/paymentTabLock';
+import { App as CapApp } from '@capacitor/app';
+import type { PluginListenerHandle } from '@capacitor/core';
+import {
+  loadPendingUpiIntent,
+  clearPendingUpiIntent,
+  type PendingUpiIntent,
+} from './utils/pendingUpiIntents';
 
 /** Returns true when the profile needs onboarding (no usable display name set). */
 function needsOnboarding(displayName: string | null | undefined): boolean {
@@ -155,6 +162,31 @@ function App() {
       });
     }
   }, [currentUserId]);
+
+  // Phase 2: Restore pre-launch pending UPI intent across reloads/restarts
+  const [pendingUpiIntent, setPendingUpiIntent] = useState<PendingUpiIntent | null>(() =>
+    currentUserId ? loadPendingUpiIntent(currentUserId) : null,
+  );
+
+  const handleResolvePendingUpiIntentYes = async (intent: PendingUpiIntent) => {
+    if (!currentUserId) return;
+    clearPendingUpiIntent(currentUserId);
+    setPendingUpiIntent(null);
+    await handleReportPayment({
+      groupId: intent.groupId,
+      payerMemberId: intent.debtorMemberId,
+      recipientMemberId: intent.creditorMemberId,
+      amountPaise: intent.amountPaise,
+      paymentMethod: 'MANUAL_UPI',
+      note: 'Paid via UPI app',
+    });
+  };
+
+  const handleResolvePendingUpiIntentNo = () => {
+    if (!currentUserId) return;
+    clearPendingUpiIntent(currentUserId);
+    setPendingUpiIntent(null);
+  };
 
   // Phase 5.5.2: Real group + member reads from Supabase.
   // useGroups only fetches when user?.id is present (after sign-in).
@@ -415,6 +447,71 @@ function App() {
     void fetchFinancialsForGroup(appState.selectedGroupId, currentUserId);
   }, [currentUserId, appState.selectedGroupId, fetchFinancialsForGroup]);
 
+  // Phase 2: Safe foreground lifecycle handling (App.addListener + visibilitychange)
+  const lastForegroundRefreshAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    let appListenerHandle: PluginListenerHandle | null = null;
+
+    const handleForeground = () => {
+      if (cancelled) return;
+
+      if (currentUserId) {
+        setPendingUpiIntent(loadPendingUpiIntent(currentUserId));
+      }
+
+      const now = Date.now();
+      if (now - lastForegroundRefreshAtRef.current < 2000) {
+        return;
+      }
+      lastForegroundRefreshAtRef.current = now;
+
+      if (currentUserId && appState.selectedGroupId) {
+        void fetchFinancialsForGroup(appState.selectedGroupId, currentUserId);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        handleForeground();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    try {
+      if (typeof CapApp?.addListener === 'function') {
+        void CapApp.addListener('appStateChange', (state) => {
+          if (state.isActive) {
+            handleForeground();
+          }
+        })
+          .then((handle) => {
+            if (cancelled) {
+              void handle.remove();
+            } else {
+              appListenerHandle = handle;
+            }
+          })
+          .catch(() => {
+            // Ignore listener registration error
+          });
+      }
+    } catch {
+      // Ignore if App plugin is not available
+    }
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (appListenerHandle) {
+        void appListenerHandle.remove();
+        appListenerHandle = null;
+      }
+    };
+  }, [currentUserId, appState.selectedGroupId, fetchFinancialsForGroup]);
+
   const { activeSection, selectedGroupId, groupSection, addRideModal } =
     appState;
 
@@ -660,6 +757,12 @@ function App() {
               'The payment could not be saved for recovery, so it was not submitted.',
           });
           return;
+        }
+
+        // Ownership safely taken by durable payment submission pipeline
+        if (currentUserId) {
+          clearPendingUpiIntent(currentUserId);
+          setPendingUpiIntent(null);
         }
 
         dispatch({
@@ -1284,6 +1387,13 @@ function App() {
                     : null
                 }
                 onRetryPendingPayment={handleRetryPendingPayment}
+                pendingUpiIntent={
+                  pendingUpiIntent?.userId === currentUserId
+                    ? pendingUpiIntent
+                    : null
+                }
+                onResolvePendingUpiIntentYes={handleResolvePendingUpiIntentYes}
+                onResolvePendingUpiIntentNo={handleResolvePendingUpiIntentNo}
               />
             ) : (
               <>
