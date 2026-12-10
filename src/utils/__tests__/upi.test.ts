@@ -7,17 +7,27 @@ const {
   mockGetPlatform,
   mockCanOpenUrl,
   mockOpenUrl,
+  mockOpenChooser,
 } = vi.hoisted(() => ({
   mockIsNativePlatform: vi.fn(() => false),
   mockGetPlatform: vi.fn(() => 'web'),
   mockCanOpenUrl: vi.fn(),
   mockOpenUrl: vi.fn(),
+  mockOpenChooser: vi.fn(),
 }));
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: {
     isNativePlatform: () => mockIsNativePlatform(),
     getPlatform: () => mockGetPlatform(),
+  },
+  registerPlugin: (name: string) => {
+    if (name === 'UpiChooser') {
+      return {
+        openChooser: (options: { url: string; title?: string }) => mockOpenChooser(options),
+      };
+    }
+    return {};
   },
 }));
 
@@ -32,7 +42,6 @@ import {
   buildUpiIntentUri,
   launchUpiIntentUri,
   paiseToUpiDecimalAmount,
-  UpiLaunchError,
   validateUpiId,
 } from '../upi';
 
@@ -61,23 +70,46 @@ describe('Phase 5.9A — UPI Intent URI & Integer Paise Helpers', () => {
     expect(validateUpiId('name@a')).toMatchObject({ valid: false });
   });
 
-  it('builds a properly URL-encoded standard NPCI upi://pay intent URI', () => {
-    const uri = buildUpiIntentUri({
+  it('builds a properly URL-encoded standard NPCI upi://pay intent URI with optional tn', () => {
+    const uriWithNote = buildUpiIntentUri({
       upiId: 'Pushpa@okhdfcbank',
       payeeName: 'Pushpa Devi & Co',
       amountPaise: 1050,
       note: 'BHARDE settlement: Metro & Auto',
     });
 
-    expect(uri.startsWith('upi://pay?')).toBe(true);
-    const query = uri.slice('upi://pay?'.length);
+    expect(uriWithNote.startsWith('upi://pay?')).toBe(true);
+    const query = uriWithNote.slice('upi://pay?'.length);
     expect(query).toContain('pa=pushpa%40okhdfcbank');
     expect(query).toContain('pn=Pushpa%20Devi%20%26%20Co');
     expect(query).toContain('am=10.50');
     expect(query).toContain('cu=INR');
     expect(query).toContain('tn=BHARDE%20settlement%3A%20Metro%20%26%20Auto');
     // Ensure %20 is used rather than '+' for Indian UPI app compatibility
-    expect(uri).not.toContain('+');
+    expect(uriWithNote).not.toContain('+');
+  });
+
+  it('omits tn entirely when note is absent or empty', () => {
+    const uriWithoutNote = buildUpiIntentUri({
+      upiId: 'Pushpa@okhdfcbank',
+      payeeName: 'Pushpa Devi',
+      amountPaise: 1050,
+    });
+    expect(uriWithoutNote).toBe(
+      'upi://pay?pa=pushpa%40okhdfcbank&pn=Pushpa%20Devi&am=10.50&cu=INR',
+    );
+    expect(uriWithoutNote).not.toContain('tn=');
+
+    const uriWithEmptyNote = buildUpiIntentUri({
+      upiId: 'Pushpa@okhdfcbank',
+      payeeName: 'Pushpa Devi',
+      amountPaise: 1050,
+      note: '   ',
+    });
+    expect(uriWithEmptyNote).toBe(
+      'upi://pay?pa=pushpa%40okhdfcbank&pn=Pushpa%20Devi&am=10.50&cu=INR',
+    );
+    expect(uriWithEmptyNote).not.toContain('tn=');
   });
 
   it('rejects intent generation when UPI ID or amount is invalid', () => {
@@ -99,7 +131,7 @@ describe('Phase 5.9A — UPI Intent URI & Integer Paise Helpers', () => {
   });
 });
 
-describe('UPI-1 — Native Android vs Web UPI Intent Launcher', () => {
+describe('Native Android UPI Chooser vs Web UPI Intent Launcher', () => {
   const validUri =
     'upi://pay?pa=pushpa%40okhdfcbank&pn=Pushpa&am=10.50&cu=INR&tn=BHARDE%20settlement';
 
@@ -120,23 +152,27 @@ describe('UPI-1 — Native Android vs Web UPI Intent Launcher', () => {
     vi.restoreAllMocks();
   });
 
-  it('launches via AppLauncher on native Android when a UPI handler is available and openUrl completes', async () => {
+  it('launches via UpiChooser on native Android when canOpenUrl succeeds and openChooser completes', async () => {
     mockIsNativePlatform.mockReturnValue(true);
     mockGetPlatform.mockReturnValue('android');
     mockCanOpenUrl.mockResolvedValue({ value: true });
-    mockOpenUrl.mockResolvedValue({ completed: true });
+    mockOpenChooser.mockResolvedValue({ completed: true });
 
     const result = await launchUpiIntentUri(validUri);
 
     expect(result).toEqual({ launched: true, platform: 'android' });
     expect(mockCanOpenUrl).toHaveBeenCalledTimes(1);
     expect(mockCanOpenUrl).toHaveBeenCalledWith({ url: validUri });
-    expect(mockOpenUrl).toHaveBeenCalledTimes(1);
-    expect(mockOpenUrl).toHaveBeenCalledWith({ url: validUri });
+    expect(mockOpenChooser).toHaveBeenCalledTimes(1);
+    expect(mockOpenChooser).toHaveBeenCalledWith({
+      url: validUri,
+      title: 'Pay via UPI',
+    });
+    expect(mockOpenUrl).not.toHaveBeenCalled();
     expect(assignSpy).not.toHaveBeenCalled();
   });
 
-  it('rejects with NO_UPI_APP and skips openUrl when Android reports no compatible UPI handler', async () => {
+  it('rejects with NO_UPI_APP and skips openChooser when Android reports no compatible UPI handler', async () => {
     mockIsNativePlatform.mockReturnValue(true);
     mockGetPlatform.mockReturnValue('android');
     mockCanOpenUrl.mockResolvedValue({ value: false });
@@ -146,31 +182,42 @@ describe('UPI-1 — Native Android vs Web UPI Intent Launcher', () => {
       code: 'NO_UPI_APP',
     });
     expect(mockCanOpenUrl).toHaveBeenCalledWith({ url: validUri });
+    expect(mockOpenChooser).not.toHaveBeenCalled();
     expect(mockOpenUrl).not.toHaveBeenCalled();
     expect(assignSpy).not.toHaveBeenCalled();
   });
 
-  it('rejects with LAUNCH_FAILED when canOpenUrl succeeds but openUrl returns completed: false', async () => {
+  it('rejects with LAUNCH_FAILED when canOpenUrl succeeds but openChooser returns completed: false', async () => {
     mockIsNativePlatform.mockReturnValue(true);
     mockGetPlatform.mockReturnValue('android');
     mockCanOpenUrl.mockResolvedValue({ value: true });
-    mockOpenUrl.mockResolvedValue({ completed: false });
+    mockOpenChooser.mockResolvedValue({ completed: false });
 
     await expect(launchUpiIntentUri(validUri)).rejects.toMatchObject({
       name: 'UpiLaunchError',
       code: 'LAUNCH_FAILED',
+      message: 'Could not open UPI app chooser. Copy the UPI ID or scan the QR code to pay manually.',
     });
-    expect(mockOpenUrl).toHaveBeenCalledWith({ url: validUri });
+    expect(mockOpenChooser).toHaveBeenCalledWith({
+      url: validUri,
+      title: 'Pay via UPI',
+    });
+    expect(mockOpenUrl).not.toHaveBeenCalled();
     expect(assignSpy).not.toHaveBeenCalled();
   });
 
-  it('rejects with LAUNCH_FAILED when openUrl or canOpenUrl rejects', async () => {
+  it('rejects with LAUNCH_FAILED when openChooser rejects and does not fall back to direct launch', async () => {
     mockIsNativePlatform.mockReturnValue(true);
     mockGetPlatform.mockReturnValue('android');
     mockCanOpenUrl.mockResolvedValue({ value: true });
-    mockOpenUrl.mockRejectedValue(new Error('ActivityNotFoundException'));
+    mockOpenChooser.mockRejectedValue(new Error('ActivityNotFoundException'));
 
-    await expect(launchUpiIntentUri(validUri)).rejects.toBeInstanceOf(UpiLaunchError);
+    await expect(launchUpiIntentUri(validUri)).rejects.toMatchObject({
+      name: 'UpiLaunchError',
+      code: 'LAUNCH_FAILED',
+      message: 'Could not open UPI app chooser. Copy the UPI ID or scan the QR code to pay manually.',
+    });
+    expect(mockOpenUrl).not.toHaveBeenCalled();
 
     mockCanOpenUrl.mockRejectedValue(new Error('Bridge failure'));
     await expect(launchUpiIntentUri(validUri)).rejects.toMatchObject({
@@ -178,7 +225,7 @@ describe('UPI-1 — Native Android vs Web UPI Intent Launcher', () => {
     });
   });
 
-  it('rejects invalid UPI URIs on both native Android and web without calling AppLauncher or window.location.assign', async () => {
+  it('rejects invalid UPI URIs on both native Android and web without calling UpiChooser or window.location.assign', async () => {
     const invalidUris = [
       '',
       'https://example.com',
@@ -204,11 +251,12 @@ describe('UPI-1 — Native Android vs Web UPI Intent Launcher', () => {
     }
 
     expect(mockCanOpenUrl).not.toHaveBeenCalled();
+    expect(mockOpenChooser).not.toHaveBeenCalled();
     expect(mockOpenUrl).not.toHaveBeenCalled();
     expect(assignSpy).not.toHaveBeenCalled();
   });
 
-  it('preserves window.location.assign on ordinary web browsers and never calls AppLauncher', async () => {
+  it('preserves window.location.assign on ordinary web browsers and never calls UpiChooser or AppLauncher', async () => {
     mockIsNativePlatform.mockReturnValue(false);
     mockGetPlatform.mockReturnValue('web');
 
@@ -218,6 +266,7 @@ describe('UPI-1 — Native Android vs Web UPI Intent Launcher', () => {
     expect(assignSpy).toHaveBeenCalledTimes(1);
     expect(assignSpy).toHaveBeenCalledWith(validUri);
     expect(mockCanOpenUrl).not.toHaveBeenCalled();
+    expect(mockOpenChooser).not.toHaveBeenCalled();
     expect(mockOpenUrl).not.toHaveBeenCalled();
   });
 });

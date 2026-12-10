@@ -1,11 +1,17 @@
 import { AppLauncher } from '@capacitor/app-launcher';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 
 /**
  * BHARDE V1 — UPI Validation, QR File Security & Intent URI Helpers
  *
  * All currency conversion uses integer paise arithmetic only.
  */
+
+export interface UpiChooserPlugin {
+  openChooser(options: { url: string; title?: string }): Promise<{ completed: boolean }>;
+}
+
+export const UpiChooser = registerPlugin<UpiChooserPlugin>('UpiChooser');
 
 export const MAX_QR_FILE_BYTES = 2 * 1024 * 1024; // 2 MiB
 export const ALLOWED_QR_MIME_TYPES = ['image/png', 'image/jpeg', 'image/jpg'] as const;
@@ -211,15 +217,20 @@ export function buildUpiIntentUri({
   }
   const amountStr = paiseToUpiDecimalAmount(amountPaise);
   const safeName = (payeeName.trim() || 'BHARDE Member').slice(0, 80);
-  const safeNote = (note?.trim() || 'BHARDE ride settlement').slice(0, 80);
+  const trimmedNote = note?.trim();
+  const safeNote = trimmedNote ? trimmedNote.slice(0, 80) : undefined;
 
-  return (
+  let uri =
     `upi://pay?pa=${encodeURIComponent(validation.normalized)}` +
     `&pn=${encodeURIComponent(safeName)}` +
     `&am=${amountStr}` +
-    `&cu=INR` +
-    `&tn=${encodeURIComponent(safeNote)}`
-  );
+    `&cu=INR`;
+
+  if (safeNote) {
+    uri += `&tn=${encodeURIComponent(safeNote)}`;
+  }
+
+  return uri;
 }
 
 /**
@@ -282,20 +293,33 @@ async function launchAndroidUpiIntent(uri: string): Promise<UpiLaunchResult> {
     );
   }
 
-  let openResult: { completed: boolean };
+  let chooserResult: { completed: boolean };
   try {
-    openResult = await AppLauncher.openUrl({ url: uri });
-  } catch {
+    chooserResult = await UpiChooser.openChooser({
+      url: uri,
+      title: 'Pay via UPI',
+    });
+  } catch (err: unknown) {
+    if (err instanceof UpiLaunchError) {
+      throw err;
+    }
+    const message = err instanceof Error ? err.message : '';
+    if (message.includes('No compatible UPI app') || message.includes('NO_UPI_APP')) {
+      throw new UpiLaunchError(
+        'NO_UPI_APP',
+        'No compatible UPI app was found on this device. Copy the UPI ID or scan the QR code to pay manually, or record the payment below.',
+      );
+    }
     throw new UpiLaunchError(
       'LAUNCH_FAILED',
-      'Could not open a compatible UPI app. Copy the UPI ID or scan the QR code to pay manually.',
+      'Could not open UPI app chooser. Copy the UPI ID or scan the QR code to pay manually.',
     );
   }
 
-  if (openResult?.completed !== true) {
+  if (chooserResult?.completed !== true) {
     throw new UpiLaunchError(
       'LAUNCH_FAILED',
-      'Could not open a compatible UPI app. Copy the UPI ID or scan the QR code to pay manually.',
+      'Could not open UPI app chooser. Copy the UPI ID or scan the QR code to pay manually.',
     );
   }
 

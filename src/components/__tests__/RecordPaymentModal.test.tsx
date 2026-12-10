@@ -10,17 +10,27 @@ const {
   mockGetPlatform,
   mockCanOpenUrl,
   mockOpenUrl,
+  mockOpenChooser,
 } = vi.hoisted(() => ({
   mockIsNativePlatform: vi.fn(() => false),
   mockGetPlatform: vi.fn(() => 'web'),
   mockCanOpenUrl: vi.fn(),
   mockOpenUrl: vi.fn(),
+  mockOpenChooser: vi.fn(),
 }));
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: {
     isNativePlatform: () => mockIsNativePlatform(),
     getPlatform: () => mockGetPlatform(),
+  },
+  registerPlugin: (name: string) => {
+    if (name === 'UpiChooser') {
+      return {
+        openChooser: (options: { url: string; title?: string }) => mockOpenChooser(options),
+      };
+    }
+    return {};
   },
 }));
 
@@ -598,7 +608,7 @@ describe('RecordPaymentModal — UPI-1 Native Android Async Launch & Fallback', 
   it('awaits native Android launch, transitions to return_prompt only on success, and never auto-submits on return', async () => {
     let resolveOpen!: (value: { completed: boolean }) => void;
     mockCanOpenUrl.mockResolvedValue({ value: true });
-    mockOpenUrl.mockImplementation(
+    mockOpenChooser.mockImplementation(
       () =>
         new Promise<{ completed: boolean }>((resolve) => {
           resolveOpen = resolve;
@@ -626,12 +636,12 @@ describe('RecordPaymentModal — UPI-1 Native Android Async Launch & Fallback', 
       expect(screen.getByRole('button', { name: /Opening UPI app/i })).toBeDisabled();
     });
     await user.click(screen.getByRole('button', { name: /Opening UPI app/i }));
-    expect(mockOpenUrl).toHaveBeenCalledTimes(1);
+    expect(mockOpenChooser).toHaveBeenCalledTimes(1);
     expect(
       screen.queryByText(/Did you successfully complete the UPI payment/i),
     ).not.toBeInTheDocument();
 
-    // Resolve native openUrl -> transitions to return_prompt
+    // Resolve native openChooser -> transitions to return_prompt
     resolveOpen({ completed: true });
     await waitFor(() => {
       expect(
@@ -669,6 +679,7 @@ describe('RecordPaymentModal — UPI-1 Native Android Async Launch & Fallback', 
       ).toBeInTheDocument();
     });
 
+    expect(mockOpenChooser).not.toHaveBeenCalled();
     expect(mockOpenUrl).not.toHaveBeenCalled();
     expect(onSubmitMock).not.toHaveBeenCalled();
     expect(
@@ -683,9 +694,9 @@ describe('RecordPaymentModal — UPI-1 Native Android Async Launch & Fallback', 
     ).toBeInTheDocument();
   });
 
-  it('stays on payment form and displays error if canOpenUrl succeeds but openUrl fails', async () => {
+  it('stays on payment form and displays error if canOpenUrl succeeds but openChooser fails', async () => {
     mockCanOpenUrl.mockResolvedValue({ value: true });
-    mockOpenUrl.mockResolvedValue({ completed: false });
+    mockOpenChooser.mockResolvedValue({ completed: false });
     const onSubmitMock = vi.fn();
 
     render(
@@ -704,7 +715,7 @@ describe('RecordPaymentModal — UPI-1 Native Android Async Launch & Fallback', 
 
     await waitFor(() => {
       expect(
-        screen.getByText(/Could not open a compatible UPI app/i),
+        screen.getByText(/Could not open UPI app chooser/i),
       ).toBeInTheDocument();
     });
 
