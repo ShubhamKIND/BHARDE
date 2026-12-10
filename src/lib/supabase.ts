@@ -88,16 +88,48 @@ export function createSupabaseClient(
   });
 }
 
-function createSingletonSupabaseClient(): SupabaseClient<Database> {
-  const url = import.meta.env.VITE_SUPABASE_URL?.trim();
-  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
+export interface SingletonSupabaseOptions {
+  url?: string;
+  anonKey?: string;
+  isNative?: boolean;
+  capacitorBuild?: boolean;
+  isProd?: boolean;
+  mode?: string;
+}
+
+export function shouldAllowMockSupabaseFallback(
+  options?: Pick<SingletonSupabaseOptions, 'isNative' | 'capacitorBuild' | 'isProd' | 'mode'>,
+): boolean {
+  const isNative = options?.isNative ?? Capacitor.isNativePlatform();
+  const capacitorBuild =
+    options?.capacitorBuild ?? import.meta.env.VITE_CAPACITOR_BUILD === 'true';
+  const isProd = options?.isProd ?? import.meta.env.PROD;
+  const mode = options?.mode ?? import.meta.env.MODE;
+
+  if (isNative || capacitorBuild || isProd) {
+    return false;
+  }
+
+  return mode === 'development' || mode === 'test';
+}
+
+export function createSingletonSupabaseClient(
+  options?: SingletonSupabaseOptions,
+): SupabaseClient<Database> {
+  const url = (options?.url ?? import.meta.env.VITE_SUPABASE_URL)?.trim();
+  const anonKey = (options?.anonKey ?? import.meta.env.VITE_SUPABASE_ANON_KEY)?.trim();
 
   if (url && anonKey) {
     return createSupabaseClient({ url, anonKey });
   }
 
-  if (Capacitor.isNativePlatform() || import.meta.env.VITE_CAPACITOR_BUILD === 'true') {
-    // Fail closed on native Android or Capacitor release builds: never silently use mock data.
+  if (import.meta.env.PROD && options?.isProd === undefined) {
+    // Fail closed in all production builds: never silently fall back to mock data.
+    return createSupabaseClient({ url, anonKey });
+  }
+
+  if (!shouldAllowMockSupabaseFallback(options)) {
+    // Fail closed on native Android, Capacitor builds, and non-dev/non-test runtimes.
     return createSupabaseClient({ url, anonKey });
   }
 

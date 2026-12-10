@@ -27,7 +27,12 @@ import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import type { Database } from '../types/database.types';
 
-export type Profile = Database['public']['Tables']['profiles']['Row'];
+export const PROFILE_SELECT_COLUMNS = 'id, display_name, created_at, updated_at' as const;
+
+export type Profile = Pick<
+  Database['public']['Tables']['profiles']['Row'],
+  'id' | 'display_name' | 'created_at' | 'updated_at'
+>;
 
 export type ProfileStatus = 'idle' | 'loading' | 'ready' | 'missing' | 'error';
 
@@ -78,7 +83,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     try {
       const { data, error: fetchError } = await supabase
         .from('profiles')
-        .select('*')
+        .select(PROFILE_SELECT_COLUMNS)
         .eq('id', userId)
         .maybeSingle();
 

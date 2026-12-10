@@ -99,14 +99,12 @@ describe('AuthContext & AuthProvider', () => {
     expect(screen.getByTestId('error').textContent).toBe('none');
   });
 
-  it('restores authenticated session and fetches user profile', async () => {
+  it('restores authenticated session and fetches explicit non-PII user profile columns', async () => {
     const mockUser = { id: 'usr-123', email: 'student@example.com' };
     const mockSession = { user: mockUser, access_token: 'fake-token' };
     const mockProfile = {
       id: 'usr-123',
       display_name: 'Aarav Sharma',
-      phone: null,
-      avatar_url: null,
       created_at: '2026-11-29T00:00:00Z',
       updated_at: '2026-11-29T00:00:00Z',
     };
@@ -116,15 +114,16 @@ describe('AuthContext & AuthProvider', () => {
       error: null,
     });
 
-    mockFrom.mockReturnValue({
-      select: vi.fn().mockReturnValue({
-        eq: vi.fn().mockReturnValue({
-          maybeSingle: vi.fn().mockResolvedValue({
-            data: mockProfile,
-            error: null,
-          }),
+    const mockSelect = vi.fn().mockReturnValue({
+      eq: vi.fn().mockReturnValue({
+        maybeSingle: vi.fn().mockResolvedValue({
+          data: mockProfile,
+          error: null,
         }),
       }),
+    });
+    mockFrom.mockReturnValue({
+      select: mockSelect,
     });
 
     render(
@@ -137,6 +136,8 @@ describe('AuthContext & AuthProvider', () => {
       expect(screen.getByTestId('loading').textContent).toBe('idle');
     });
 
+    expect(mockFrom).toHaveBeenCalledWith('profiles');
+    expect(mockSelect).toHaveBeenCalledWith('id, display_name, created_at, updated_at');
     expect(screen.getByTestId('user').textContent).toBe('student@example.com');
     expect(screen.getByTestId('profile').textContent).toBe('Aarav Sharma');
     expect(screen.getByTestId('session').textContent).toBe('active');

@@ -3,9 +3,9 @@
 /**
  * BHARDE — Stage 4: Two-Account UPI Configuration Verification Tests
  *
- * Verifies recipient payment experience using the two real Oyee account configurations:
- * - Pushpa: UPI ID only (pushpa@ybl)
- * - Shubhu Kinderjoy: QR image only (upi-qr-codes/96b465b6-.../qr.png)
+ * Verifies recipient payment experience using two synthetic account configurations:
+ * - Member One: UPI ID only (recipient-one@exampleupi)
+ * - Member Two: QR image only (upi-qr-codes/00000000-.../qr-fixture.png)
  */
 
 import '@testing-library/jest-dom/vitest';
@@ -22,34 +22,34 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// Live Oyee Member Configuration Fixtures
-const PUSHPA_USER_ID = '5fe7a792-2df7-419b-9a2c-98e6178457e4';
-const PUSHPA_MEMBER_ID = '2d82dc3a-7435-4597-8e45-7f1dcfb3d2b5';
-const PUSHPA_UPI_ID = 'pushpa@ybl';
+// Synthetic Two-Account Configuration Fixtures
+const MEMBER_ONE_USER_ID = '00000000-0000-4000-8000-000000000101';
+const MEMBER_ONE_MEMBER_ID = '00000000-0000-4000-8000-000000000201';
+const MEMBER_ONE_UPI_ID = 'recipient-one@exampleupi';
 
-const SHUBHU_USER_ID = '96b465b6-9b27-4d0a-b593-3bb30937f6f7';
-const SHUBHU_MEMBER_ID = '266ffcd0-ce19-41c4-8d08-04bbcf165c14';
-const SHUBHU_QR_PATH = '96b465b6-9b27-4d0a-b593-3bb30937f6f7/qr-1796473703891-f876b326-ae1.png';
-const SHUBHU_QR_SIGNED_URL =
-  'https://kofhqrljewzcplsmetdn.supabase.co/storage/v1/object/sign/upi-qr-codes/96b465b6/qr.png?token=mocked-jwt';
+const MEMBER_TWO_USER_ID = '00000000-0000-4000-8000-000000000102';
+const MEMBER_TWO_MEMBER_ID = '00000000-0000-4000-8000-000000000202';
+const MEMBER_TWO_QR_PATH = '00000000-0000-4000-8000-000000000102/qr-fixture.png';
+const MEMBER_TWO_QR_SIGNED_URL =
+  'https://storage.example.test/v1/object/sign/upi-qr-codes/00000000-0000-4000-8000-000000000102/qr-fixture.png?token=synthetic-test-token';
 
-const OYEE_GROUP_ID = 'fde98dfe-0a63-4f85-9827-498fb4207d75';
+const TEST_GROUP_ID = '00000000-0000-4000-8000-000000000301';
 
-const OYEE_MEMBERS: GroupMember[] = [
+const TEST_MEMBERS: GroupMember[] = [
   {
-    id: PUSHPA_MEMBER_ID,
-    userId: PUSHPA_USER_ID,
-    groupId: OYEE_GROUP_ID,
-    name: 'Pushpa',
+    id: MEMBER_ONE_MEMBER_ID,
+    userId: MEMBER_ONE_USER_ID,
+    groupId: TEST_GROUP_ID,
+    name: 'Member One',
     role: 'ADMIN',
     direction: 'settled',
     amountInr: 0,
   },
   {
-    id: SHUBHU_MEMBER_ID,
-    userId: SHUBHU_USER_ID,
-    groupId: OYEE_GROUP_ID,
-    name: 'Shubhu Kinderjoy',
+    id: MEMBER_TWO_MEMBER_ID,
+    userId: MEMBER_TWO_USER_ID,
+    groupId: TEST_GROUP_ID,
+    name: 'Member Two',
     role: 'MEMBER',
     direction: 'settled',
     amountInr: 0,
@@ -64,22 +64,22 @@ describe('Stage 4 — Two-Account UPI Configuration Verification', () => {
     user = userEvent.setup();
   });
 
-  describe('Direction 1: Pushpa as Recipient (Payer: Shubhu Kinderjoy)', () => {
-    const debtToPushpa: OutstandingDebtSummary = {
-      debtorMemberId: SHUBHU_MEMBER_ID,
-      debtorDisplayName: 'Shubhu Kinderjoy',
-      creditorMemberId: PUSHPA_MEMBER_ID,
-      creditorDisplayName: 'Pushpa',
+  describe('Direction 1: Member One as Recipient (Payer: Member Two)', () => {
+    const debtToMemberOne: OutstandingDebtSummary = {
+      debtorMemberId: MEMBER_TWO_MEMBER_ID,
+      debtorDisplayName: 'Member Two',
+      creditorMemberId: MEMBER_ONE_MEMBER_ID,
+      creditorDisplayName: 'Member One',
       availablePaise: 40000, // ₹400
       confirmedPaidPaise: 0,
       pendingReservedPaise: 0,
     };
 
-    it('displays Pushpa UPI ID in Manual UPI mode and supports copying', async () => {
+    it('displays Member One UPI ID in Manual UPI mode and supports copying', async () => {
       vi.spyOn(paymentService, 'fetchCoMemberPaymentDetails').mockResolvedValue({
-        [PUSHPA_USER_ID]: {
-          userId: PUSHPA_USER_ID,
-          upiId: PUSHPA_UPI_ID,
+        [MEMBER_ONE_USER_ID]: {
+          userId: MEMBER_ONE_USER_ID,
+          upiId: MEMBER_ONE_UPI_ID,
           upiQrPath: null,
           qrSignedUrl: null,
         },
@@ -94,10 +94,10 @@ describe('Stage 4 — Two-Account UPI Configuration Verification', () => {
 
       render(
         <RecordPaymentModal
-          groupId={OYEE_GROUP_ID}
-          groupName="Oyee"
-          debt={debtToPushpa}
-          members={OYEE_MEMBERS}
+          groupId={TEST_GROUP_ID}
+          groupName="Sample Commuter Group"
+          debt={debtToMemberOne}
+          members={TEST_MEMBERS}
           mode="MANUAL_RECORD"
           onClose={vi.fn()}
           onSubmit={vi.fn()}
@@ -108,18 +108,18 @@ describe('Stage 4 — Two-Account UPI Configuration Verification', () => {
       await user.click(screen.getByRole('radio', { name: /Manual UPI/i }));
 
       // Recipient name and UPI ID are visible
-      expect(screen.getByText('Pushpa')).toBeInTheDocument();
+      expect(screen.getByText('Member One')).toBeInTheDocument();
       await waitFor(() => {
-        expect(screen.getByText(PUSHPA_UPI_ID)).toBeInTheDocument();
+        expect(screen.getByText(MEMBER_ONE_UPI_ID)).toBeInTheDocument();
       });
 
-      // QR image is NOT rendered since Pushpa has no QR
-      expect(screen.queryByAltText("Pushpa's UPI QR")).not.toBeInTheDocument();
+      // QR image is NOT rendered since Member One has no QR
+      expect(screen.queryByAltText("Member One's UPI QR")).not.toBeInTheDocument();
 
       // Copy UPI ID
       const copyBtn = screen.getByRole('button', { name: /Copy/i });
       await user.click(copyBtn);
-      expect(writeTextMock).toHaveBeenCalledWith(PUSHPA_UPI_ID);
+      expect(writeTextMock).toHaveBeenCalledWith(MEMBER_ONE_UPI_ID);
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /Copied!/i })).toBeInTheDocument();
       });
@@ -127,9 +127,9 @@ describe('Stage 4 — Two-Account UPI Configuration Verification', () => {
 
     it('enables Direct UPI Intent with correct recipient and amount, and preserves confirmation rules', async () => {
       vi.spyOn(paymentService, 'fetchCoMemberPaymentDetails').mockResolvedValue({
-        [PUSHPA_USER_ID]: {
-          userId: PUSHPA_USER_ID,
-          upiId: PUSHPA_UPI_ID,
+        [MEMBER_ONE_USER_ID]: {
+          userId: MEMBER_ONE_USER_ID,
+          upiId: MEMBER_ONE_UPI_ID,
           upiQrPath: null,
           qrSignedUrl: null,
         },
@@ -140,10 +140,10 @@ describe('Stage 4 — Two-Account UPI Configuration Verification', () => {
 
       render(
         <RecordPaymentModal
-          groupId={OYEE_GROUP_ID}
-          groupName="Oyee"
-          debt={debtToPushpa}
-          members={OYEE_MEMBERS}
+          groupId={TEST_GROUP_ID}
+          groupName="Sample Commuter Group"
+          debt={debtToMemberOne}
+          members={TEST_MEMBERS}
           mode="DIRECT_UPI"
           onClose={vi.fn()}
           onSubmit={onSubmitMock}
@@ -164,15 +164,15 @@ describe('Stage 4 — Two-Account UPI Configuration Verification', () => {
       expect(launchedUri).toBeTruthy();
       const u = new URL(launchedUri!);
       expect(u.protocol).toBe('upi:');
-      expect(u.searchParams.get('pa')).toBe(PUSHPA_UPI_ID);
-      expect(u.searchParams.get('pn')).toBe('Pushpa');
+      expect(u.searchParams.get('pa')).toBe(MEMBER_ONE_UPI_ID);
+      expect(u.searchParams.get('pn')).toBe('Member One');
       expect(u.searchParams.get('am')).toBe('400.00');
       expect(u.searchParams.get('cu')).toBe('INR');
       expect(u.searchParams.has('tn')).toBe(false);
 
       // Enters return prompt: external return is not automatic proof
       expect(
-        screen.getByText(/Did you successfully complete the UPI payment of ₹400 to Pushpa\?/i),
+        screen.getByText(/Did you successfully complete the UPI payment of ₹400 to Member One\?/i),
       ).toBeInTheDocument();
 
       // Click "No, I didn't pay"
@@ -183,11 +183,11 @@ describe('Stage 4 — Two-Account UPI Configuration Verification', () => {
       await user.click(screen.getByRole('button', { name: /Pay ₹400 via UPI/i }));
       await user.click(screen.getByText('Yes, I made the payment'));
 
-      // Submits payment report for Pushpa to confirm
+      // Submits payment report for Member One to confirm
       expect(onSubmitMock).toHaveBeenCalledWith({
-        groupId: OYEE_GROUP_ID,
-        payerMemberId: SHUBHU_MEMBER_ID,
-        recipientMemberId: PUSHPA_MEMBER_ID,
+        groupId: TEST_GROUP_ID,
+        payerMemberId: MEMBER_TWO_MEMBER_ID,
+        recipientMemberId: MEMBER_ONE_MEMBER_ID,
         amountPaise: 40000,
         paymentMethod: 'MANUAL_UPI',
         note: undefined,
@@ -196,33 +196,33 @@ describe('Stage 4 — Two-Account UPI Configuration Verification', () => {
     });
   });
 
-  describe('Direction 2: Shubhu Kinderjoy as Recipient (Payer: Pushpa)', () => {
-    const debtToShubhu: OutstandingDebtSummary = {
-      debtorMemberId: PUSHPA_MEMBER_ID,
-      debtorDisplayName: 'Pushpa',
-      creditorMemberId: SHUBHU_MEMBER_ID,
-      creditorDisplayName: 'Shubhu Kinderjoy',
+  describe('Direction 2: Member Two as Recipient (Payer: Member One)', () => {
+    const debtToMemberTwo: OutstandingDebtSummary = {
+      debtorMemberId: MEMBER_ONE_MEMBER_ID,
+      debtorDisplayName: 'Member One',
+      creditorMemberId: MEMBER_TWO_MEMBER_ID,
+      creditorDisplayName: 'Member Two',
       availablePaise: 60000, // ₹600
       confirmedPaidPaise: 0,
       pendingReservedPaise: 0,
     };
 
-    it('renders Shubhu QR image in Manual UPI mode and indicates no UPI ID', async () => {
+    it('renders Member Two QR image in Manual UPI mode and indicates no UPI ID', async () => {
       vi.spyOn(paymentService, 'fetchCoMemberPaymentDetails').mockResolvedValue({
-        [SHUBHU_USER_ID]: {
-          userId: SHUBHU_USER_ID,
+        [MEMBER_TWO_USER_ID]: {
+          userId: MEMBER_TWO_USER_ID,
           upiId: null,
-          upiQrPath: SHUBHU_QR_PATH,
-          qrSignedUrl: SHUBHU_QR_SIGNED_URL,
+          upiQrPath: MEMBER_TWO_QR_PATH,
+          qrSignedUrl: MEMBER_TWO_QR_SIGNED_URL,
         },
       });
 
       render(
         <RecordPaymentModal
-          groupId={OYEE_GROUP_ID}
-          groupName="Oyee"
-          debt={debtToShubhu}
-          members={OYEE_MEMBERS}
+          groupId={TEST_GROUP_ID}
+          groupName="Sample Commuter Group"
+          debt={debtToMemberTwo}
+          members={TEST_MEMBERS}
           mode="MANUAL_RECORD"
           onClose={vi.fn()}
           onSubmit={vi.fn()}
@@ -240,18 +240,18 @@ describe('Stage 4 — Two-Account UPI Configuration Verification', () => {
       });
 
       // Shows QR image preview
-      const qrImg = screen.getByAltText("Shubhu Kinderjoy's UPI QR");
+      const qrImg = screen.getByAltText("Member Two's UPI QR");
       expect(qrImg).toBeInTheDocument();
-      expect(qrImg).toHaveAttribute('src', SHUBHU_QR_SIGNED_URL);
+      expect(qrImg).toHaveAttribute('src', MEMBER_TWO_QR_SIGNED_URL);
     });
 
     it('disables Direct UPI intent for QR-only recipient, shows fallback guidance, and allows manual report', async () => {
       vi.spyOn(paymentService, 'fetchCoMemberPaymentDetails').mockResolvedValue({
-        [SHUBHU_USER_ID]: {
-          userId: SHUBHU_USER_ID,
+        [MEMBER_TWO_USER_ID]: {
+          userId: MEMBER_TWO_USER_ID,
           upiId: null,
-          upiQrPath: SHUBHU_QR_PATH,
-          qrSignedUrl: SHUBHU_QR_SIGNED_URL,
+          upiQrPath: MEMBER_TWO_QR_PATH,
+          qrSignedUrl: MEMBER_TWO_QR_SIGNED_URL,
         },
       });
 
@@ -259,10 +259,10 @@ describe('Stage 4 — Two-Account UPI Configuration Verification', () => {
 
       render(
         <RecordPaymentModal
-          groupId={OYEE_GROUP_ID}
-          groupName="Oyee"
-          debt={debtToShubhu}
-          members={OYEE_MEMBERS}
+          groupId={TEST_GROUP_ID}
+          groupName="Sample Commuter Group"
+          debt={debtToMemberTwo}
+          members={TEST_MEMBERS}
           mode="DIRECT_UPI"
           onClose={vi.fn()}
           onSubmit={onSubmitMock}
@@ -274,17 +274,17 @@ describe('Stage 4 — Two-Account UPI Configuration Verification', () => {
         expect(screen.getByText(/QR-Only Recipient/i)).toBeInTheDocument();
       });
 
-      // Fallback banner explaining that Shubhu has provided a QR but no UPI ID
+      // Fallback banner explaining that Member Two has provided a QR but no UPI ID
       expect(
         screen.getByText(
-          /Shubhu Kinderjoy has provided a QR code but no UPI ID\. Scan the QR code above with any UPI app to pay, then submit your payment report below\./i,
+          /Member Two has provided a QR code but no UPI ID\. Scan the QR code above with any UPI app to pay, then submit your payment report below\./i,
         ),
       ).toBeInTheDocument();
 
       // QR Image is rendered
-      const qrImg = screen.getByAltText("Shubhu Kinderjoy's UPI QR");
+      const qrImg = screen.getByAltText("Member Two's UPI QR");
       expect(qrImg).toBeInTheDocument();
-      expect(qrImg).toHaveAttribute('src', SHUBHU_QR_SIGNED_URL);
+      expect(qrImg).toHaveAttribute('src', MEMBER_TWO_QR_SIGNED_URL);
 
       // Direct UPI button ("Pay via UPI") is NOT available
       expect(screen.queryByRole('button', { name: /Pay via UPI/i })).not.toBeInTheDocument();
@@ -298,9 +298,9 @@ describe('Stage 4 — Two-Account UPI Configuration Verification', () => {
 
       expect(onSubmitMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          groupId: OYEE_GROUP_ID,
-          payerMemberId: PUSHPA_MEMBER_ID,
-          recipientMemberId: SHUBHU_MEMBER_ID,
+          groupId: TEST_GROUP_ID,
+          payerMemberId: MEMBER_ONE_MEMBER_ID,
+          recipientMemberId: MEMBER_TWO_MEMBER_ID,
           amountPaise: 60000,
         }),
       );

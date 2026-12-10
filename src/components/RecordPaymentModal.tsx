@@ -313,15 +313,6 @@ export function RecordPaymentModal({
       return;
     }
 
-    const effectiveUserId =
-      currentUserId ??
-      members.find((m) => m.id === debt.debtorMemberId)?.userId ??
-      null;
-    if (effectiveUserId) {
-      clearPendingUpiIntent(effectiveUserId);
-      onIntentCleared?.();
-    }
-
     hasSubmittedRef.current = true;
     setError('');
     onSubmit({

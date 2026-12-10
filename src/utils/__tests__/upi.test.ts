@@ -229,6 +229,49 @@ describe('Native Android UPI Chooser vs Web UPI Intent Launcher', () => {
     });
     expect(mockOpenUrl).not.toHaveBeenCalled();
 
+    mockOpenChooser.mockRejectedValueOnce(new Error('Could not open UPI app chooser.'));
+    await expect(launchUpiIntentUri(validUri)).rejects.toMatchObject({
+      name: 'UpiLaunchError',
+      code: 'LAUNCH_FAILED',
+      message: 'Could not open UPI app chooser. Copy the UPI ID or scan the QR code to pay manually.',
+    });
+
+    mockOpenChooser.mockRejectedValueOnce(new Error('No compatible UPI app was found on this device.'));
+    await expect(launchUpiIntentUri(validUri)).rejects.toMatchObject({
+      name: 'UpiLaunchError',
+      code: 'NO_UPI_APP',
+    });
+
+    mockOpenChooser.mockRejectedValueOnce(
+      Object.assign(new Error('Sensitive Android internal detail'), { code: 'NO_UPI_APP' }),
+    );
+    await expect(launchUpiIntentUri(validUri)).rejects.toMatchObject({
+      name: 'UpiLaunchError',
+      code: 'NO_UPI_APP',
+      message:
+        'No compatible UPI app was found on this device. Copy the UPI ID or scan the QR code to pay manually, or record the payment below.',
+    });
+
+    mockOpenChooser.mockRejectedValueOnce(
+      Object.assign(new Error('Uri.parse internal failure detail'), { code: 'INVALID_URI' }),
+    );
+    await expect(launchUpiIntentUri(validUri)).rejects.toMatchObject({
+      name: 'UpiLaunchError',
+      code: 'INVALID_URI',
+      message: 'Invalid UPI intent URI.',
+    });
+
+    mockOpenChooser.mockRejectedValueOnce(
+      Object.assign(new Error('java.lang.SecurityException: component info'), {
+        code: 'LAUNCH_FAILED',
+      }),
+    );
+    await expect(launchUpiIntentUri(validUri)).rejects.toMatchObject({
+      name: 'UpiLaunchError',
+      code: 'LAUNCH_FAILED',
+      message: 'Could not open UPI app chooser. Copy the UPI ID or scan the QR code to pay manually.',
+    });
+
     mockCanOpenUrl.mockRejectedValue(new Error('Bridge failure'));
     await expect(launchUpiIntentUri(validUri)).rejects.toMatchObject({
       code: 'LAUNCH_FAILED',

@@ -70,7 +70,7 @@ public class UpiChooserPlugin extends Plugin {
             call.reject("No compatible UPI app was found on this device.", "NO_UPI_APP");
         } catch (Exception ex) {
             Logger.error(TAG, "Failed to launch UPI intent chooser: " + ex.getClass().getSimpleName(), null);
-            call.reject("Could not open UPI app chooser: " + ex.getMessage(), "LAUNCH_FAILED");
+            call.reject("Could not open UPI app chooser.", "LAUNCH_FAILED");
         }
     }
 }

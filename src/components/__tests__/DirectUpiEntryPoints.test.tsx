@@ -20,6 +20,7 @@ import { deriveGroupProjection, type GroupProjection } from '../../utils/project
 import { GroupWorkspace } from '../GroupWorkspace';
 import { PaymentNotificationsList } from '../PaymentNotificationsList';
 import { RecordPaymentModal } from '../RecordPaymentModal';
+import { clearPendingUpiIntent } from '../../utils/pendingUpiIntents';
 
 const TEST_MEMBERS: GroupMember[] = [
   {
@@ -104,9 +105,10 @@ function DirectUpiHarness() {
         onSelectSection={() => {}}
         onBack={() => {}}
         onAddRide={() => {}}
-        onReportPayment={(payload) =>
-          dispatch({ type: 'REPORT_PAYMENT', ...payload })
-        }
+        onReportPayment={(payload) => {
+          dispatch({ type: 'REPORT_PAYMENT', ...payload });
+          clearPendingUpiIntent('usr-shubham-1');
+        }}
         onConfirmPayment={(groupId, settlementId, actorMemberId) =>
           dispatch({
             type: 'CONFIRM_PAYMENT',
@@ -154,6 +156,7 @@ function DirectUpiHarness() {
 describe('Phase 5.9A Phase 4 — Payment Entry Points & UPI Intent Verification', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
   });
 
   afterEach(() => {

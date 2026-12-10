@@ -296,8 +296,19 @@ async function launchAndroidUpiIntent(uri: string): Promise<UpiLaunchResult> {
     if (err instanceof UpiLaunchError) {
       throw err;
     }
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
     const message = err instanceof Error ? err.message : '';
-    if (message.includes('No compatible UPI app') || message.includes('NO_UPI_APP')) {
+    if (code === 'INVALID_URI') {
+      throw new UpiLaunchError('INVALID_URI', 'Invalid UPI intent URI.');
+    }
+    if (
+      code === 'NO_UPI_APP' ||
+      message.includes('No compatible UPI app') ||
+      message.includes('NO_UPI_APP')
+    ) {
       throw new UpiLaunchError(
         'NO_UPI_APP',
         'No compatible UPI app was found on this device. Copy the UPI ID or scan the QR code to pay manually, or record the payment below.',

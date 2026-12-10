@@ -20,6 +20,10 @@ import {
 
 export const UPI_QR_BUCKET = 'upi-qr-codes';
 const SIGNED_URL_TTL_SECONDS = 3600;
+const USER_PAYMENT_DETAILS_SELECT =
+  'user_id, upi_id, upi_qr_path, created_at, updated_at' as const;
+const CO_MEMBER_PAYMENT_DETAILS_SELECT =
+  'user_id, upi_id, upi_qr_path' as const;
 
 type UserPaymentDetailsRow =
   Database['public']['Tables']['user_payment_details']['Row'];
@@ -89,7 +93,7 @@ export async function fetchMyPaymentDetails(
 
   const { data, error } = await supabase
     .from('user_payment_details')
-    .select('*')
+    .select(USER_PAYMENT_DETAILS_SELECT)
     .eq('user_id', userId)
     .maybeSingle();
 
@@ -143,7 +147,7 @@ export async function saveMyUpiId(
       },
       { onConflict: 'user_id' },
     )
-    .select('*')
+    .select(USER_PAYMENT_DETAILS_SELECT)
     .single();
 
   if (error || !data) {
@@ -205,7 +209,7 @@ export async function uploadMyUpiQr(
       },
       { onConflict: 'user_id' },
     )
-    .select('*')
+    .select(USER_PAYMENT_DETAILS_SELECT)
     .single();
 
   if (dbError || !data) {
@@ -256,7 +260,7 @@ export async function removeMyUpiQr(
         .from('user_payment_details')
         .update({ upi_qr_path: null })
         .eq('user_id', userId)
-        .select('*')
+        .select(USER_PAYMENT_DETAILS_SELECT)
         .single();
       if (updateErr || !data) {
         throw new Error('Could not remove your QR code. Please try again.');
@@ -288,7 +292,7 @@ export async function fetchCoMemberPaymentDetails(
 
   const { data, error } = await supabase
     .from('user_payment_details')
-    .select('*')
+    .select(CO_MEMBER_PAYMENT_DETAILS_SELECT)
     .in('user_id', uniqueIds);
 
   if (error) {

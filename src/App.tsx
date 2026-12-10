@@ -186,8 +186,6 @@ function App() {
 
   const handleResolvePendingUpiIntentYes = async (intent: PendingUpiIntent) => {
     if (!currentUserId) return;
-    clearPendingUpiIntent(currentUserId);
-    setPendingUpiIntent(null);
     await handleReportPayment({
       groupId: intent.groupId,
       payerMemberId: intent.debtorMemberId,

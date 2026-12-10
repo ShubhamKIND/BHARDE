@@ -6,7 +6,7 @@
  */
 
 import { type FormEvent, useState, useRef } from 'react';
-import type { Profile } from '../../context/AuthContext';
+import { PROFILE_SELECT_COLUMNS, type Profile } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { LinkedAccounts } from './LinkedAccounts';
 import { PaymentDetailsSection } from './PaymentDetailsSection';
@@ -106,7 +106,7 @@ export function ProfileScreen({
         .from('profiles')
         .update({ display_name: trimmed, updated_at: new Date().toISOString() })
         .eq('id', userId)
-        .select('*')
+        .select(PROFILE_SELECT_COLUMNS)
         .single();
 
       if (error || !data) {

@@ -23,7 +23,8 @@ import {
   getPendingUpiIntentStorageKey,
   type PendingUpiIntent,
 } from '../utils/pendingUpiIntents';
-import { installPaymentTabLockPolyfill } from '../utils/paymentTabLock';
+import * as paymentTabLock from '../utils/paymentTabLock';
+import * as pendingPaymentSubmissions from '../utils/pendingPaymentSubmissions';
 
 const mockGetSession = vi.fn();
 const mockOnAuthStateChange = vi.fn();
@@ -208,7 +209,7 @@ describe('App — Phase 2: External UPI Payment Recovery & Interruption Handling
     authStateCallback = null;
     localStorage.clear();
     sessionStorage.clear();
-    installPaymentTabLockPolyfill();
+    paymentTabLock.installPaymentTabLockPolyfill();
     setupDefaultMocks();
   });
 
@@ -585,5 +586,79 @@ describe('App — Phase 2: External UPI Payment Recovery & Interruption Handling
     await waitFor(() => {
       expect(screen.queryByRole('region', { name: /Pending UPI payment recovery/i })).not.toBeInTheDocument();
     });
+  });
+
+  it('16. FIND-06: preserves pendingUpiIntent on banner "Yes" if Web Lock acquisition fails before durable handoff', async () => {
+    const user = userEvent.setup();
+    const intent: PendingUpiIntent = {
+      version: 1,
+      userId: testUser.id,
+      groupId: testGroupId,
+      debtorMemberId,
+      creditorMemberId,
+      creditorDisplayName: 'Rahul',
+      amountPaise: 5000,
+      launchedAtIso: new Date().toISOString(),
+    };
+    savePendingUpiIntent(intent);
+
+    vi.spyOn(paymentTabLock, 'withPaymentSubmissionLock').mockRejectedValueOnce(
+      new paymentTabLock.PaymentTabLockError('busy'),
+    );
+    const reportSpy = vi.spyOn(groupService, 'reportPayment');
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>,
+    );
+
+    await navigateToSettlements(user, 'Metro Commuters');
+
+    const banner = await screen.findByRole('region', { name: /Pending UPI payment recovery/i });
+    await user.click(within(banner).getByRole('button', { name: /Yes, I made the payment/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Another tab is already submitting a payment/i),
+      ).toBeInTheDocument();
+    });
+
+    expect(reportSpy).not.toHaveBeenCalled();
+    expect(loadPendingUpiIntent(testUser.id)).toEqual(intent);
+    expect(screen.getByRole('region', { name: /Pending UPI payment recovery/i })).toBeInTheDocument();
+  });
+
+  it('17. FIND-06: preserves pendingUpiIntent on modal "Yes" if saving durable payment recovery record fails', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(pendingPaymentSubmissions, 'savePendingPaymentSubmission').mockReturnValueOnce(false);
+    const reportSpy = vi.spyOn(groupService, 'reportPayment');
+
+    render(
+      <AuthProvider>
+        <App />
+      </AuthProvider>,
+    );
+
+    await navigateToSettlements(user, 'Metro Commuters');
+
+    const payUpiButtons = await screen.findAllByRole('button', { name: /^Pay via UPI$/i });
+    await user.click(payUpiButtons[0]);
+
+    const modal = await screen.findByRole('dialog');
+    await user.click(within(modal).getByRole('button', { name: /Pay ₹50 via UPI/i }));
+
+    const yesBtn = await within(modal).findByRole('button', { name: /Yes, I made the payment/i });
+    await user.click(yesBtn);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/The payment could not be saved for recovery, so it was not submitted\./i),
+      ).toBeInTheDocument();
+    });
+
+    expect(reportSpy).not.toHaveBeenCalled();
+    expect(loadPendingUpiIntent(testUser.id)).not.toBeNull();
+    expect(screen.getByRole('region', { name: /Pending UPI payment recovery/i })).toBeInTheDocument();
   });
 });
