@@ -43,11 +43,14 @@ import {
   launchUpiIntentUri,
   paiseToUpiDecimalAmount,
   validateUpiId,
+  validateUpiIntentUri,
 } from '../upi';
 
 describe('Phase 5.9A — UPI Intent URI & Integer Paise Helpers', () => {
   it('formats integer paise to exact 2-decimal INR strings without float drift', () => {
     expect(paiseToUpiDecimalAmount(1000)).toBe('10.00');
+    expect(paiseToUpiDecimalAmount(1050)).toBe('10.50');
+    expect(paiseToUpiDecimalAmount(10000)).toBe('100.00');
     expect(paiseToUpiDecimalAmount(1005)).toBe('10.05');
     expect(paiseToUpiDecimalAmount(1)).toBe('0.01');
     expect(paiseToUpiDecimalAmount(123456)).toBe('1234.56');
@@ -70,26 +73,31 @@ describe('Phase 5.9A — UPI Intent URI & Integer Paise Helpers', () => {
     expect(validateUpiId('name@a')).toMatchObject({ valid: false });
   });
 
-  it('builds a properly URL-encoded standard NPCI upi://pay intent URI with optional tn', () => {
-    const uriWithNote = buildUpiIntentUri({
-      upiId: 'Pushpa@okhdfcbank',
+  it('builds a properly URL-encoded NPCI upi://pay intent URI with pa, pn, am, cu=INR and omits tn even when note is supplied', () => {
+    const uriWithNotePassed = buildUpiIntentUri({
+      upiId: 'Pushpa.K_01-2@okhdfcbank',
       payeeName: 'Pushpa Devi & Co',
-      amountPaise: 1050,
+      amountPaise: 5000,
       note: 'BHARDE settlement: Metro & Auto',
     });
 
-    expect(uriWithNote.startsWith('upi://pay?')).toBe(true);
-    const query = uriWithNote.slice('upi://pay?'.length);
-    expect(query).toContain('pa=pushpa%40okhdfcbank');
-    expect(query).toContain('pn=Pushpa%20Devi%20%26%20Co');
-    expect(query).toContain('am=10.50');
-    expect(query).toContain('cu=INR');
-    expect(query).toContain('tn=BHARDE%20settlement%3A%20Metro%20%26%20Auto');
+    expect(uriWithNotePassed).toBe(
+      'upi://pay?pa=pushpa.k_01-2%40okhdfcbank&pn=Pushpa%20Devi%20%26%20Co&am=50.00&cu=INR',
+    );
+    const parsed = new URL(uriWithNotePassed);
+    expect(parsed.searchParams.get('pa')).toBe('pushpa.k_01-2@okhdfcbank');
+    expect(parsed.searchParams.get('pn')).toBe('Pushpa Devi & Co');
+    expect(parsed.searchParams.get('am')).toBe('50.00');
+    expect(parsed.searchParams.get('cu')).toBe('INR');
+    expect(parsed.searchParams.has('tn')).toBe(false);
+    expect(uriWithNotePassed).not.toContain('tn=');
     // Ensure %20 is used rather than '+' for Indian UPI app compatibility
-    expect(uriWithNote).not.toContain('+');
+    expect(uriWithNotePassed).not.toContain('+');
+    // Ensure validateUpiIntentUri accepts the generated URI
+    expect(() => validateUpiIntentUri(uriWithNotePassed)).not.toThrow();
   });
 
-  it('omits tn entirely when note is absent or empty', () => {
+  it('produces identical minimal URI without tn when note is absent or empty, and safely encodes special characters', () => {
     const uriWithoutNote = buildUpiIntentUri({
       upiId: 'Pushpa@okhdfcbank',
       payeeName: 'Pushpa Devi',
@@ -99,17 +107,19 @@ describe('Phase 5.9A — UPI Intent URI & Integer Paise Helpers', () => {
       'upi://pay?pa=pushpa%40okhdfcbank&pn=Pushpa%20Devi&am=10.50&cu=INR',
     );
     expect(uriWithoutNote).not.toContain('tn=');
+    expect(() => validateUpiIntentUri(uriWithoutNote)).not.toThrow();
 
-    const uriWithEmptyNote = buildUpiIntentUri({
-      upiId: 'Pushpa@okhdfcbank',
-      payeeName: 'Pushpa Devi',
-      amountPaise: 1050,
+    const uriWithSpecialChars = buildUpiIntentUri({
+      upiId: 'rahul.s-99@ok-sbi',
+      payeeName: 'Rahul / Auto & Ride #1',
+      amountPaise: 1,
       note: '   ',
     });
-    expect(uriWithEmptyNote).toBe(
-      'upi://pay?pa=pushpa%40okhdfcbank&pn=Pushpa%20Devi&am=10.50&cu=INR',
+    expect(uriWithSpecialChars).toBe(
+      'upi://pay?pa=rahul.s-99%40ok-sbi&pn=Rahul%20%2F%20Auto%20%26%20Ride%20%231&am=0.01&cu=INR',
     );
-    expect(uriWithEmptyNote).not.toContain('tn=');
+    expect(uriWithSpecialChars).not.toContain('tn=');
+    expect(() => validateUpiIntentUri(uriWithSpecialChars)).not.toThrow();
   });
 
   it('rejects intent generation when UPI ID or amount is invalid', () => {
@@ -133,7 +143,7 @@ describe('Phase 5.9A — UPI Intent URI & Integer Paise Helpers', () => {
 
 describe('Native Android UPI Chooser vs Web UPI Intent Launcher', () => {
   const validUri =
-    'upi://pay?pa=pushpa%40okhdfcbank&pn=Pushpa&am=10.50&cu=INR&tn=BHARDE%20settlement';
+    'upi://pay?pa=pushpa%40okhdfcbank&pn=Pushpa&am=10.50&cu=INR';
 
   let assignSpy: ReturnType<typeof vi.fn>;
 

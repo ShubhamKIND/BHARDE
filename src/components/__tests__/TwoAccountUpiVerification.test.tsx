@@ -168,7 +168,7 @@ describe('Stage 4 — Two-Account UPI Configuration Verification', () => {
       expect(u.searchParams.get('pn')).toBe('Pushpa');
       expect(u.searchParams.get('am')).toBe('400.00');
       expect(u.searchParams.get('cu')).toBe('INR');
-      expect(u.searchParams.get('tn')).toBe('BHARDE settlement: Oyee');
+      expect(u.searchParams.has('tn')).toBe(false);
 
       // Enters return prompt: external return is not automatic proof
       expect(

@@ -359,7 +359,7 @@ describe('Phase 5.9A Phase 4 — Payment Entry Points & UPI Intent Verification'
     // Launch fails -> stays on form and shows clear error instead of moving to return_prompt
     await user.click(screen.getByRole('button', { name: /Pay ₹10\.50 via UPI/i }));
     expect(failingLaunch).toHaveBeenCalledWith(
-      'upi://pay?pa=meera%40okicici&pn=Meera&am=10.50&cu=INR&tn=BHARDE%20settlement%3A%20College%20%26%20Hostel',
+      'upi://pay?pa=meera%40okicici&pn=Meera&am=10.50&cu=INR',
     );
     expect(screen.getByText(/Could not open a compatible UPI app/i)).toBeInTheDocument();
     expect(

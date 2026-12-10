@@ -202,7 +202,6 @@ export function RecordPaymentModal({
         upiId: recipientUpiId,
         payeeName: debt.creditorDisplayName,
         amountPaise: parsedPaise,
-        note: `BHARDE settlement: ${groupName}`,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Recipient UPI ID is invalid.');

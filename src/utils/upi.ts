@@ -198,18 +198,18 @@ export interface UpiIntentParams {
   readonly upiId: string;
   readonly payeeName: string;
   readonly amountPaise: number;
+  /** Deprecated: transaction note (`tn`) is intentionally omitted for PhonePe/UPI intent compatibility. */
   readonly note?: string;
 }
 
 /**
- * Builds a standard NPCI UPI deep-link URI (`upi://pay?...`).
+ * Builds a standard NPCI UPI deep-link URI (`upi://pay?pa=...&pn=...&am=...&cu=INR`).
  * Uses `%20` percent-encoding rather than `+` for broad compatibility with Indian UPI apps.
  */
 export function buildUpiIntentUri({
   upiId,
   payeeName,
   amountPaise,
-  note,
 }: UpiIntentParams): string {
   const validation = validateUpiId(upiId);
   if (!validation.valid) {
@@ -217,20 +217,13 @@ export function buildUpiIntentUri({
   }
   const amountStr = paiseToUpiDecimalAmount(amountPaise);
   const safeName = (payeeName.trim() || 'BHARDE Member').slice(0, 80);
-  const trimmedNote = note?.trim();
-  const safeNote = trimmedNote ? trimmedNote.slice(0, 80) : undefined;
 
-  let uri =
+  return (
     `upi://pay?pa=${encodeURIComponent(validation.normalized)}` +
     `&pn=${encodeURIComponent(safeName)}` +
     `&am=${amountStr}` +
-    `&cu=INR`;
-
-  if (safeNote) {
-    uri += `&tn=${encodeURIComponent(safeNote)}`;
-  }
-
-  return uri;
+    `&cu=INR`
+  );
 }
 
 /**
