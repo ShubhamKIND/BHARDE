@@ -1416,10 +1416,6 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           const amountPaise = Number(args.p_amount_paise ?? 0);
           const paymentMethod = String(args.p_payment_method ?? 'CASH');
           const note = args.p_note != null ? String(args.p_note) : null;
-          const requestedUpiId =
-            typeof args.p_recipient_upi_id === 'string' && args.p_recipient_upi_id.trim()
-              ? args.p_recipient_upi_id.trim().toLowerCase()
-              : null;
           const allocations =
             (args.p_allocations as Array<{
               ride_id: string;
@@ -1447,7 +1443,7 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           );
           const upiSnapshot =
             paymentMethod === 'MANUAL_UPI'
-              ? requestedUpiId ?? recipientPaymentDetails?.upi_id ?? null
+              ? recipientPaymentDetails?.upi_id ?? null
               : null;
           const qrSnapshot =
             paymentMethod === 'MANUAL_UPI'

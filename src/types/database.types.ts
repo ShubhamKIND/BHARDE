@@ -499,7 +499,7 @@ isOneToOne: true
 { Args: { "p_group_id": string,"p_idempotency_key": string,"p_target_member_id": string }; Returns: Json
                            },
 "rpc_report_payment":
-{ Args: { "p_allocations": Json,"p_amount_paise": number,"p_group_id": string,"p_idempotency_key"?: string,"p_note"?: string,"p_payment_method": string,"p_recipient_member_id": string,"p_recipient_upi_id"?: string }; Returns: Json
+{ Args: { "p_allocations": Json,"p_amount_paise": number,"p_group_id": string,"p_idempotency_key"?: string,"p_note"?: string,"p_payment_method": string,"p_recipient_member_id": string }; Returns: Json
                            },
 "rpc_report_refund":
 { Args: { "p_allocations": Json,"p_amount_paise": number,"p_idempotency_key"?: string,"p_note"?: string,"p_original_settlement_id": string }; Returns: Json

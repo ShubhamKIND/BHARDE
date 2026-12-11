@@ -24,6 +24,10 @@ import {
   type ReactNode,
 } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
+import {
+  clearPendingGoogleLink,
+  clearPendingGoogleSignIn,
+} from '../hooks/useOAuthReturn';
 import { supabase } from '../lib/supabase';
 import type { Database } from '../types/database.types';
 
@@ -140,6 +144,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
     fetchSequenceRef.current++;
     activeUserIdRef.current = null;
 
+    clearPendingGoogleSignIn();
+    clearPendingGoogleLink();
+
     setSession(null);
     setUser(null);
     setProfile(null);
@@ -147,16 +154,34 @@ export function AuthProvider({ children }: AuthProviderProps) {
     setError(null);
     setIsAuthLoading(false);
 
+    const attemptLocalSignOut = async (fallbackErr?: unknown) => {
+      try {
+        const { error: localSignOutError } = await supabase.auth.signOut({
+          scope: 'local',
+        });
+        if (localSignOutError && isMountedRef.current) {
+          setError(`Sign-out error: ${localSignOutError.message}`);
+        }
+      } catch (localErr: unknown) {
+        if (isMountedRef.current) {
+          const message =
+            localErr instanceof Error
+              ? localErr.message
+              : fallbackErr instanceof Error
+                ? fallbackErr.message
+                : String(localErr);
+          setError(`Sign-out failure: ${message}`);
+        }
+      }
+    };
+
     try {
       const { error: signOutError } = await supabase.auth.signOut();
-      if (signOutError && isMountedRef.current) {
-        setError(`Sign-out error: ${signOutError.message}`);
+      if (signOutError) {
+        await attemptLocalSignOut(signOutError);
       }
     } catch (err: unknown) {
-      if (isMountedRef.current) {
-        const message = err instanceof Error ? err.message : String(err);
-        setError(`Sign-out failure: ${message}`);
-      }
+      await attemptLocalSignOut(err);
     }
   }, []);
 

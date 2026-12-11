@@ -26,17 +26,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildOAuthRedirectUrl,
   clearPendingGoogleLink,
+  clearPendingGoogleLinkIfIdle,
   clearPendingGoogleSignIn,
+  clearPendingGoogleSignInIfIdle,
+  KNOWN_DEPLOYED_OAUTH_ORIGINS,
   markPendingGoogleLink,
   markPendingGoogleSignIn,
   NATIVE_OAUTH_CALLBACK_URL,
   OAUTH_LINK_UPDATED_EVENT,
+  PRODUCTION_OAUTH_ORIGIN,
   useOAuthReturn,
 } from '../useOAuthReturn';
 
 const mockGetUserIdentities = vi.fn();
 const mockGetSession = vi.fn();
 const mockExchangeCodeForSession = vi.fn();
+const mockSignOut = vi.fn();
 const mockIsNativePlatform = vi.fn(() => false);
 const mockGetPlatform = vi.fn(() => 'web');
 const mockAppGetLaunchUrl = vi.fn();
@@ -77,6 +82,7 @@ vi.mock('../../lib/supabase', () => ({
       getUserIdentities: (...args: unknown[]) => mockGetUserIdentities(...args),
       getSession: (...args: unknown[]) => mockGetSession(...args),
       exchangeCodeForSession: (...args: unknown[]) => mockExchangeCodeForSession(...args),
+      signOut: (...args: unknown[]) => mockSignOut(...args),
     },
   },
 }));
@@ -98,6 +104,7 @@ describe('useOAuthReturn', () => {
     window.sessionStorage.clear();
     window.localStorage.clear();
     vi.clearAllMocks();
+    mockSignOut.mockResolvedValue({ error: null });
     mockIsNativePlatform.mockReturnValue(false);
     mockGetPlatform.mockReturnValue('web');
     mockAppGetLaunchUrl.mockResolvedValue(undefined);
@@ -251,7 +258,7 @@ describe('useOAuthReturn', () => {
     });
   });
 
-  it('rejects when restored user ID differs from pre-redirect phone user ID in sessionStorage', async () => {
+  it('rejects and signs out locally when restored user ID differs from pre-redirect phone user ID in sessionStorage', async () => {
     markPendingGoogleLink('usr-original-phone');
     setLocationUrl('');
 
@@ -264,7 +271,25 @@ describe('useOAuthReturn', () => {
       expect(result.current.notice?.message).toContain('Identity verification failed');
       expect(result.current.notice?.message).toContain('No accounts were merged');
     });
+    expect(mockSignOut).toHaveBeenCalledWith({ scope: 'local' });
     expect(mockGetUserIdentities).not.toHaveBeenCalled();
+  });
+
+  it('reports local cleanup failure cleanly on web linking mismatch when signOut fails', async () => {
+    markPendingGoogleLink('usr-original-phone');
+    setLocationUrl('');
+    mockSignOut.mockResolvedValueOnce({ error: { message: 'Storage locked' } });
+
+    const { result } = renderHook(() =>
+      useOAuthReturn({ isAuthLoading: false, currentUserId: 'usr-different-user' }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.notice?.type).toBe('error');
+      expect(result.current.notice?.message).toContain('local session cleanup failed');
+      expect(result.current.notice?.message).toContain('No accounts were merged');
+    });
+    expect(mockSignOut).toHaveBeenCalledWith({ scope: 'local' });
   });
 
   it('reports session expired when currentUserId is null on return', async () => {
@@ -491,7 +516,7 @@ describe('useOAuthReturn', () => {
     }
   });
 
-  it('forwards BHARDE_OAUTH_SESSION when GoTrue already stripped URL params and window.name matches OAuth popup', async () => {
+  it('does NOT relay BHARDE_OAUTH_SESSION when only window.name matches without OAuth params or pending marker', async () => {
     const postMessageSpy = vi.fn();
     const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => {});
     const originalOpener = Object.getOwnPropertyDescriptor(window, 'opener');
@@ -507,28 +532,21 @@ describe('useOAuthReturn', () => {
       mockGetSession.mockResolvedValue({
         data: {
           session: {
-            access_token: 'stripped-at',
-            refresh_token: 'stripped-rt',
+            access_token: 'existing-at',
+            refresh_token: 'existing-rt',
           },
         },
         error: null,
       });
 
       renderHook(() =>
-        useOAuthReturn({ isAuthLoading: false, currentUserId: 'usr-popup-2' }),
+        useOAuthReturn({ isAuthLoading: false, currentUserId: 'usr-existing-session' }),
       );
 
-      await waitFor(() => {
-        expect(postMessageSpy).toHaveBeenCalledWith(
-          {
-            type: 'BHARDE_OAUTH_SESSION',
-            access_token: 'stripped-at',
-            refresh_token: 'stripped-rt',
-          },
-          'http://localhost:5173',
-        );
-      });
-      expect(closeSpy).toHaveBeenCalledTimes(1);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(postMessageSpy).not.toHaveBeenCalled();
+      expect(closeSpy).not.toHaveBeenCalled();
     } finally {
       window.name = originalName;
       if (originalOpener) {
@@ -540,7 +558,48 @@ describe('useOAuthReturn', () => {
     }
   });
 
-  it('forwards BHARDE_OAUTH_SESSION to known deployed origins without wildcard when popup runs on deployed host', async () => {
+  it('does NOT relay existing session when pending markers and OAuth callback parameters are both missing', async () => {
+    const postMessageSpy = vi.fn();
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => {});
+    const originalOpener = Object.getOwnPropertyDescriptor(window, 'opener');
+    Object.defineProperty(window, 'opener', {
+      configurable: true,
+      value: { postMessage: postMessageSpy },
+    });
+
+    try {
+      setLocationUrl('tab=home');
+      mockGetSession.mockResolvedValue({
+        data: {
+          session: {
+            access_token: 'existing-at',
+            refresh_token: 'existing-rt',
+          },
+        },
+        error: null,
+      });
+
+      renderHook(() =>
+        useOAuthReturn({ isAuthLoading: false, currentUserId: 'usr-existing-session' }),
+      );
+
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(postMessageSpy).not.toHaveBeenCalled();
+      expect(closeSpy).not.toHaveBeenCalled();
+    } finally {
+      if (originalOpener) {
+        Object.defineProperty(window, 'opener', originalOpener);
+      } else {
+        delete (window as unknown as { opener?: unknown }).opener;
+      }
+      closeSpy.mockRestore();
+    }
+  });
+
+  it('forwards BHARDE_OAUTH_SESSION ONLY to https://bharde.ai.studio and excludes preview origins in production', async () => {
+    expect(KNOWN_DEPLOYED_OAUTH_ORIGINS).toEqual([PRODUCTION_OAUTH_ORIGIN]);
+
     const postMessageSpy = vi.fn();
     const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => {});
     const originalOpener = Object.getOwnPropertyDescriptor(window, 'opener');
@@ -554,8 +613,8 @@ describe('useOAuthReturn', () => {
       get hash() {
         return stubbedHash;
       },
-      origin: 'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
-      hostname: 'ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      origin: 'https://bharde.ai.studio',
+      hostname: 'bharde.ai.studio',
       pathname: '/',
     });
 
@@ -566,7 +625,7 @@ describe('useOAuthReturn', () => {
     window.name = 'bharde_google_oauth';
 
     try {
-      setLocationUrl('');
+      setLocationUrl('code=pkce-prod-123');
       mockGetSession.mockResolvedValue({
         data: {
           session: {
@@ -588,11 +647,16 @@ describe('useOAuthReturn', () => {
             access_token: 'deployed-at',
             refresh_token: 'deployed-rt',
           },
-          'https://ais-dev-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+          'https://bharde.ai.studio',
         );
       });
-      expect(postMessageSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'BHARDE_OAUTH_SESSION' }),
+      expect(postMessageSpy).toHaveBeenCalledTimes(1);
+      expect(postMessageSpy).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'https://ais-dev-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      );
+      expect(postMessageSpy).not.toHaveBeenCalledWith(
+        expect.anything(),
         'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
       );
       expect(postMessageSpy).not.toHaveBeenCalledWith(expect.anything(), '*');
@@ -608,43 +672,93 @@ describe('useOAuthReturn', () => {
     }
   });
 
+  it('refuses to relay tokens when popup runs on AI Studio preview origin', async () => {
+    const postMessageSpy = vi.fn();
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => {});
+    const originalOpener = Object.getOwnPropertyDescriptor(window, 'opener');
+
+    vi.stubGlobal('location', {
+      ...window.location,
+      get search() {
+        return stubbedSearch;
+      },
+      get hash() {
+        return stubbedHash;
+      },
+      origin: 'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      hostname: 'ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      pathname: '/',
+    });
+
+    Object.defineProperty(window, 'opener', {
+      configurable: true,
+      value: { postMessage: postMessageSpy },
+    });
+
+    try {
+      setLocationUrl('code=pkce-preview-123');
+      mockGetSession.mockResolvedValue({
+        data: {
+          session: {
+            access_token: 'preview-at',
+            refresh_token: 'preview-rt',
+          },
+        },
+        error: null,
+      });
+
+      renderHook(() =>
+        useOAuthReturn({ isAuthLoading: false, currentUserId: 'usr-preview' }),
+      );
+
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(postMessageSpy).not.toHaveBeenCalled();
+      expect(closeSpy).not.toHaveBeenCalled();
+    } finally {
+      if (originalOpener) {
+        Object.defineProperty(window, 'opener', originalOpener);
+      } else {
+        delete (window as unknown as { opener?: unknown }).opener;
+      }
+      closeSpy.mockRestore();
+    }
+  });
+
   describe('buildOAuthRedirectUrl', () => {
-    it('uses VITE_PUBLIC_APP_URL cleanly when configured and strips trailing slash', () => {
-      vi.stubEnv(
-        'VITE_PUBLIC_APP_URL',
-        'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app/',
-      );
+    it('uses VITE_PUBLIC_APP_URL cleanly when it matches window.location.origin and strips trailing slash', () => {
+      vi.stubEnv('VITE_PUBLIC_APP_URL', 'https://bharde.ai.studio/');
       vi.stubGlobal('location', {
         ...window.location,
-        origin: 'https://ais-dev-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
-      });
-
-      expect(buildOAuthRedirectUrl()).toBe(
-        'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
-      );
-    });
-
-    it('redirects to https://bharde.ai.studio in AI Studio ais-dev iframe context', () => {
-      vi.stubEnv('VITE_PUBLIC_APP_URL', '');
-      vi.stubGlobal('location', {
-        ...window.location,
-        origin: 'https://ais-dev-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+        origin: 'https://bharde.ai.studio',
       });
 
       expect(buildOAuthRedirectUrl()).toBe('https://bharde.ai.studio');
     });
 
-    it('redirects to https://bharde.ai.studio in AI Studio ais-pre context', () => {
-      vi.stubEnv('VITE_PUBLIC_APP_URL', '');
+    it('rejects cross-origin VITE_PUBLIC_APP_URL that would break PKCE verifier lookup', () => {
+      vi.stubEnv('VITE_PUBLIC_APP_URL', 'https://bharde.ai.studio');
       vi.stubGlobal('location', {
         ...window.location,
-        origin: 'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+        origin: 'https://ais-dev-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
       });
 
-      expect(buildOAuthRedirectUrl()).toBe('https://bharde.ai.studio');
+      expect(() => buildOAuthRedirectUrl()).toThrow(/does not match the current app origin/i);
     });
 
-    it('redirects to https://bharde.ai.studio on published custom-domain context', () => {
+    it('does not silently redirect preview origins to https://bharde.ai.studio when VITE_PUBLIC_APP_URL is unset', () => {
+      vi.stubEnv('VITE_PUBLIC_APP_URL', '');
+      const previewOrigin =
+        'https://ais-dev-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app';
+      vi.stubGlobal('location', {
+        ...window.location,
+        origin: previewOrigin,
+      });
+
+      expect(buildOAuthRedirectUrl()).toBe(previewOrigin);
+    });
+
+    it('returns https://bharde.ai.studio on published custom-domain context', () => {
       vi.stubEnv('VITE_PUBLIC_APP_URL', '');
       vi.stubGlobal('location', {
         ...window.location,
@@ -846,7 +960,7 @@ describe('useOAuthReturn', () => {
       }
     });
 
-    it('rejects native Google account linking when returned user ID mismatches expectedUserId', async () => {
+    it('rejects native Google account linking when returned user ID mismatches expectedUserId and signs out local mismatched session', async () => {
       markPendingGoogleLink('usr-original');
       mockExchangeCodeForSession.mockResolvedValue({
         data: { session: { user: { id: 'usr-other' } }, user: { id: 'usr-other' } },
@@ -872,7 +986,119 @@ describe('useOAuthReturn', () => {
         expect(result.current.notice?.message).toContain('Identity verification failed');
         expect(result.current.notice?.message).toContain('No accounts were merged');
       });
+      expect(mockSignOut).toHaveBeenCalledWith({ scope: 'local' });
       expect(mockGetUserIdentities).not.toHaveBeenCalled();
+    });
+
+    it('reports cleanup failure when native mismatch signOut fails', async () => {
+      markPendingGoogleLink('usr-original');
+      mockExchangeCodeForSession.mockResolvedValue({
+        data: { session: { user: { id: 'usr-other' } }, user: { id: 'usr-other' } },
+        error: null,
+      });
+      mockSignOut.mockRejectedValueOnce(new Error('Storage failure'));
+
+      const { result } = renderHook(() =>
+        useOAuthReturn({ isAuthLoading: false, currentUserId: 'usr-original' }),
+      );
+
+      await waitFor(() => {
+        expect(registeredAppUrlOpenListener).not.toBeNull();
+      });
+
+      await act(async () => {
+        registeredAppUrlOpenListener?.({
+          url: 'com.bharde.app://auth/callback?code=link-mismatch-cleanup-fail',
+        });
+      });
+
+      await waitFor(() => {
+        expect(result.current.notice?.type).toBe('error');
+        expect(result.current.notice?.message).toContain('local session cleanup failed');
+        expect(result.current.notice?.message).toContain('No accounts were merged');
+      });
+      expect(mockSignOut).toHaveBeenCalledWith({ scope: 'local' });
+    });
+
+    it('preserves pending markers while a native callback is queued and prevents late attempt clears from wiping newer markers', async () => {
+      const linkAttempt1 = markPendingGoogleLink('usr-1');
+      const linkAttempt2 = markPendingGoogleLink('usr-1');
+      // Old attempt cannot clear newer attempt's marker
+      clearPendingGoogleLinkIfIdle(linkAttempt1);
+      expect(window.localStorage.getItem('bharde_pending_google_link')).not.toBeNull();
+
+      // Queue a native callback while auth is loading; browserFinished idle-clear must preserve marker
+      const { rerender, result } = renderHook(
+        ({ isAuthLoading }: { isAuthLoading: boolean }) =>
+          useOAuthReturn({ isAuthLoading, currentUserId: 'usr-1' }),
+        { initialProps: { isAuthLoading: true } },
+      );
+
+      await waitFor(() => {
+        expect(registeredAppUrlOpenListener).not.toBeNull();
+      });
+
+      act(() => {
+        registeredAppUrlOpenListener?.({
+          url: 'com.bharde.app://auth/callback?code=queued-link-code',
+        });
+      });
+
+      clearPendingGoogleLinkIfIdle(linkAttempt2);
+      expect(window.localStorage.getItem('bharde_pending_google_link')).not.toBeNull();
+
+      mockExchangeCodeForSession.mockResolvedValue({
+        data: { session: { user: { id: 'usr-1' } }, user: { id: 'usr-1' } },
+        error: null,
+      });
+      mockGetUserIdentities.mockResolvedValue({
+        data: { identities: [{ provider: 'phone' }, { provider: 'google' }] },
+        error: null,
+      });
+
+      rerender({ isAuthLoading: false });
+
+      await waitFor(() => {
+        expect(result.current.notice).toEqual({
+          type: 'success',
+          message: 'Google account linked successfully.',
+        });
+      });
+    });
+
+    it('clears stale link marker when starting a new sign-in so sign-in succeeds cleanly', async () => {
+      markPendingGoogleLink('usr-canceled-link');
+      const signInAttempt = markPendingGoogleSignIn();
+      expect(window.localStorage.getItem('bharde_pending_google_link')).toBeNull();
+      expect(window.localStorage.getItem('bharde_pending_google_signin')).not.toBeNull();
+
+      mockExchangeCodeForSession.mockResolvedValue({
+        data: { session: { user: { id: 'usr-new-signin' } }, user: { id: 'usr-new-signin' } },
+        error: null,
+      });
+
+      const { result } = renderHook(() =>
+        useOAuthReturn({ isAuthLoading: false, currentUserId: null }),
+      );
+
+      await waitFor(() => {
+        expect(registeredAppUrlOpenListener).not.toBeNull();
+      });
+
+      await act(async () => {
+        registeredAppUrlOpenListener?.({
+          url: 'com.bharde.app://auth/callback?code=signin-after-cancel',
+        });
+      });
+
+      await waitFor(() => {
+        expect(mockExchangeCodeForSession).toHaveBeenCalledWith('signin-after-cancel');
+      });
+      expect(result.current.notice).toBeNull();
+      expect(mockSignOut).not.toHaveBeenCalled();
+
+      // Calling idle clear on the consumed sign-in attempt does not throw
+      clearPendingGoogleSignInIfIdle(signInAttempt);
     });
   });
 });

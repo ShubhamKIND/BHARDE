@@ -100,9 +100,13 @@ describe('GoogleAuthScreen', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
-  it('uses configured VITE_PUBLIC_APP_URL for redirectTo and never redirects to localhost when deployed', async () => {
-    const deployedUrl = 'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app';
-    vi.stubEnv('VITE_PUBLIC_APP_URL', deployedUrl);
+  it('uses configured VITE_PUBLIC_APP_URL for redirectTo when it matches origin and never redirects to localhost when deployed', async () => {
+    const prodOrigin = 'https://bharde.ai.studio';
+    vi.stubEnv('VITE_PUBLIC_APP_URL', prodOrigin);
+    vi.stubGlobal('location', {
+      ...window.location,
+      origin: prodOrigin,
+    });
     mockSignInWithOAuth.mockReturnValue(new Promise(() => {}));
 
     render(<GoogleAuthScreen />);
@@ -111,10 +115,30 @@ describe('GoogleAuthScreen', () => {
     await waitFor(() => {
       expect(mockSignInWithOAuth).toHaveBeenCalledWith({
         provider: 'google',
-        options: { redirectTo: deployedUrl },
+        options: { redirectTo: prodOrigin },
       });
     });
     expect(window.sessionStorage.getItem('bharde_pending_google_signin')).not.toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('fails clearly when VITE_PUBLIC_APP_URL points to a different origin that cannot read the PKCE verifier', async () => {
+    vi.stubEnv('VITE_PUBLIC_APP_URL', 'https://bharde.ai.studio');
+    vi.stubGlobal('location', {
+      ...window.location,
+      origin: 'https://ais-dev-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+    });
+
+    render(<GoogleAuthScreen />);
+    clickGoogleSignIn();
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        /does not match the current app origin/i,
+      );
+    });
+    expect(mockSignInWithOAuth).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 
   it('calls signInWithOAuth with window.location.origin when VITE_PUBLIC_APP_URL is unset', async () => {
@@ -272,10 +296,14 @@ describe('GoogleAuthScreen', () => {
       });
     }
 
-    it('opens Google OAuth in a popup with skipBrowserRedirect and syncs session from redirectOrigin postMessage', async () => {
+    it('opens Google OAuth in a popup with skipBrowserRedirect and syncs session from approved redirectOrigin postMessage', async () => {
       simulateIframe();
-      const deployedUrl = 'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app';
-      vi.stubEnv('VITE_PUBLIC_APP_URL', deployedUrl);
+      const prodOrigin = 'https://bharde.ai.studio';
+      vi.stubEnv('VITE_PUBLIC_APP_URL', prodOrigin);
+      vi.stubGlobal('location', {
+        ...window.location,
+        origin: prodOrigin,
+      });
 
       const oauthUrl = 'https://kofhqrljewzcplsmetdn.supabase.co/auth/v1/authorize?provider=google';
       mockSignInWithOAuth.mockResolvedValue({
@@ -294,7 +322,7 @@ describe('GoogleAuthScreen', () => {
         expect(mockSignInWithOAuth).toHaveBeenCalledWith({
           provider: 'google',
           options: {
-            redirectTo: deployedUrl,
+            redirectTo: prodOrigin,
             skipBrowserRedirect: true,
           },
         });
@@ -318,9 +346,22 @@ describe('GoogleAuthScreen', () => {
       window.dispatchEvent(wrongOriginEvent);
       expect(mockSetSession).not.toHaveBeenCalled();
 
+      // Preview origin must also be ignored
+      const previewOriginEvent = new MessageEvent('message', {
+        origin: 'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+        data: {
+          type: 'BHARDE_OAUTH_SESSION',
+          access_token: 'preview-at',
+          refresh_token: 'preview-rt',
+        },
+      });
+      Object.defineProperty(previewOriginEvent, 'source', { value: mockPopup });
+      window.dispatchEvent(previewOriginEvent);
+      expect(mockSetSession).not.toHaveBeenCalled();
+
       // Wrong source must also be ignored
       const wrongSourceEvent = new MessageEvent('message', {
-        origin: deployedUrl,
+        origin: prodOrigin,
         data: {
           type: 'BHARDE_OAUTH_SESSION',
           access_token: 'wrong-at',
@@ -331,9 +372,34 @@ describe('GoogleAuthScreen', () => {
       window.dispatchEvent(wrongSourceEvent);
       expect(mockSetSession).not.toHaveBeenCalled();
 
+      // Empty or malformed token payloads must be ignored
+      const emptyTokenEvent = new MessageEvent('message', {
+        origin: prodOrigin,
+        data: {
+          type: 'BHARDE_OAUTH_SESSION',
+          access_token: '   ',
+          refresh_token: 'valid-rt',
+        },
+      });
+      Object.defineProperty(emptyTokenEvent, 'source', { value: mockPopup });
+      window.dispatchEvent(emptyTokenEvent);
+      expect(mockSetSession).not.toHaveBeenCalled();
+
+      const unexpectedTypeEvent = new MessageEvent('message', {
+        origin: prodOrigin,
+        data: {
+          type: 'UNEXPECTED_TYPE',
+          access_token: 'valid-at',
+          refresh_token: 'valid-rt',
+        },
+      });
+      Object.defineProperty(unexpectedTypeEvent, 'source', { value: mockPopup });
+      window.dispatchEvent(unexpectedTypeEvent);
+      expect(mockSetSession).not.toHaveBeenCalled();
+
       // Valid message from popup at deployed redirectOrigin restores session
       const validEvent = new MessageEvent('message', {
-        origin: deployedUrl,
+        origin: prodOrigin,
         data: {
           type: 'BHARDE_OAUTH_SESSION',
           access_token: 'valid-at',
@@ -351,6 +417,27 @@ describe('GoogleAuthScreen', () => {
         expect(screen.getByRole('button', { name: /continue with google/i })).toBeEnabled();
       });
       expect(window.sessionStorage.getItem('bharde_pending_google_signin')).toBeNull();
+      vi.unstubAllGlobals();
+    });
+
+    it('fails clearly in embedded preview iframe without opening a popup or weakening origin allowlist', async () => {
+      simulateIframe();
+      vi.stubEnv('VITE_PUBLIC_APP_URL', '');
+      vi.stubGlobal('location', {
+        ...window.location,
+        origin: 'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      });
+      const openSpy = vi.spyOn(window, 'open');
+
+      render(<GoogleAuthScreen />);
+      clickGoogleSignIn();
+
+      await waitFor(() => {
+        expect(screen.getByRole('alert')).toHaveTextContent(/preview frame is disabled/i);
+      });
+      expect(mockSignInWithOAuth).not.toHaveBeenCalled();
+      expect(openSpy).not.toHaveBeenCalled();
+      vi.unstubAllGlobals();
     });
 
     it('shows error when popup is blocked by browser', async () => {
@@ -500,7 +587,7 @@ describe('GoogleAuthScreen', () => {
       expect(mockBrowserOpen).not.toHaveBeenCalled();
     });
 
-    it('resets loading state when native browser is dismissed via browserFinished', async () => {
+    it('resets loading state and clears pending sign-in marker when native browser is dismissed via browserFinished', async () => {
       const oauthUrl = 'https://kofhqrljewzcplsmetdn.supabase.co/auth/v1/authorize?provider=google';
       mockSignInWithOAuth.mockResolvedValue({
         data: { provider: 'google', url: oauthUrl },
@@ -513,6 +600,7 @@ describe('GoogleAuthScreen', () => {
       await waitFor(() => {
         expect(mockBrowserOpen).toHaveBeenCalledWith({ url: oauthUrl });
         expect(screen.getByText(/redirecting to google/i)).toBeInTheDocument();
+        expect(window.localStorage.getItem('bharde_pending_google_signin')).not.toBeNull();
       });
 
       registeredBrowserFinishedListener?.();
@@ -521,6 +609,42 @@ describe('GoogleAuthScreen', () => {
         expect(screen.getByRole('button', { name: /continue with google/i })).toBeEnabled();
       });
       expect(mockBrowserRemove).toHaveBeenCalledTimes(1);
+      expect(window.sessionStorage.getItem('bharde_pending_google_signin')).toBeNull();
+      expect(window.localStorage.getItem('bharde_pending_google_signin')).toBeNull();
+    });
+
+    it('does not let a late browserFinished event from an older attempt clear a newer attempt marker', async () => {
+      const oauthUrl = 'https://kofhqrljewzcplsmetdn.supabase.co/auth/v1/authorize?provider=google';
+      mockSignInWithOAuth.mockResolvedValue({
+        data: { provider: 'google', url: oauthUrl },
+        error: null,
+      });
+
+      render(<GoogleAuthScreen />);
+      clickGoogleSignIn();
+
+      await waitFor(() => {
+        expect(mockBrowserOpen).toHaveBeenCalledTimes(1);
+      });
+      const firstFinishedListener = registeredBrowserFinishedListener;
+
+      // Cancel attempt 1 cleanly, then start attempt 2
+      firstFinishedListener?.();
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /continue with google/i })).toBeEnabled();
+      });
+
+      clickGoogleSignIn();
+      await waitFor(() => {
+        expect(mockBrowserOpen).toHaveBeenCalledTimes(2);
+      });
+      const attempt2Marker = window.localStorage.getItem('bharde_pending_google_signin');
+      expect(attempt2Marker).not.toBeNull();
+
+      // Re-invoking stale listener from attempt 1 must not wipe attempt 2's marker or loading state
+      firstFinishedListener?.();
+      expect(window.localStorage.getItem('bharde_pending_google_signin')).toBe(attempt2Marker);
+      expect(screen.getByRole('button', { name: /redirecting to google/i })).toBeDisabled();
     });
   });
 });

@@ -223,6 +223,140 @@ describe('AuthContext & AuthProvider', () => {
     expect(screen.getByTestId('session').textContent).toBe('inactive');
   });
 
+  it('falls back to local sign-out when global sign-out returns an error and clears pending OAuth markers', async () => {
+    const mockUser = { id: 'usr-so-fb', email: 'fallback@example.com' };
+    mockGetSession.mockResolvedValue({
+      data: { session: { user: mockUser } },
+      error: null,
+    });
+    mockFrom.mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          maybeSingle: vi.fn().mockResolvedValue({
+            data: { id: 'usr-so-fb', display_name: 'Fallback User' },
+            error: null,
+          }),
+        }),
+      }),
+    });
+    window.sessionStorage.setItem('bharde_pending_google_signin', '{"startedAt":1}');
+    window.sessionStorage.setItem('bharde_pending_google_link', '{"expectedUserId":"usr-so-fb","startedAt":1}');
+    window.localStorage.setItem('bharde_pending_google_signin', '{"startedAt":1}');
+    window.localStorage.setItem('bharde_pending_google_link', '{"expectedUserId":"usr-so-fb","startedAt":1}');
+
+    mockSignOut
+      .mockResolvedValueOnce({ error: { message: 'Service unavailable' } })
+      .mockResolvedValueOnce({ error: null });
+
+    render(
+      <AuthProvider>
+        <ConsumerTestComponent />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('profile').textContent).toBe('Fallback User');
+    });
+
+    await act(async () => {
+      screen.getByRole('button', { name: /sign out/i }).click();
+    });
+
+    expect(mockSignOut).toHaveBeenCalledTimes(2);
+    expect(mockSignOut).toHaveBeenNthCalledWith(1);
+    expect(mockSignOut).toHaveBeenNthCalledWith(2, { scope: 'local' });
+    expect(screen.getByTestId('session').textContent).toBe('inactive');
+    expect(screen.getByTestId('user').textContent).toBe('none');
+    expect(screen.getByTestId('error').textContent).toBe('none');
+    expect(window.sessionStorage.getItem('bharde_pending_google_signin')).toBeNull();
+    expect(window.sessionStorage.getItem('bharde_pending_google_link')).toBeNull();
+    expect(window.localStorage.getItem('bharde_pending_google_signin')).toBeNull();
+    expect(window.localStorage.getItem('bharde_pending_google_link')).toBeNull();
+  });
+
+  it('falls back to local sign-out when global sign-out throws offline/network exception', async () => {
+    const mockUser = { id: 'usr-so-offline', email: 'offline@example.com' };
+    mockGetSession.mockResolvedValue({
+      data: { session: { user: mockUser } },
+      error: null,
+    });
+    mockFrom.mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          maybeSingle: vi.fn().mockResolvedValue({
+            data: { id: 'usr-so-offline', display_name: 'Offline User' },
+            error: null,
+          }),
+        }),
+      }),
+    });
+
+    mockSignOut
+      .mockRejectedValueOnce(new Error('Network offline'))
+      .mockResolvedValueOnce({ error: null });
+
+    render(
+      <AuthProvider>
+        <ConsumerTestComponent />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('profile').textContent).toBe('Offline User');
+    });
+
+    await act(async () => {
+      screen.getByRole('button', { name: /sign out/i }).click();
+    });
+
+    expect(mockSignOut).toHaveBeenCalledTimes(2);
+    expect(mockSignOut).toHaveBeenNthCalledWith(2, { scope: 'local' });
+    expect(screen.getByTestId('session').textContent).toBe('inactive');
+    expect(screen.getByTestId('error').textContent).toBe('none');
+  });
+
+  it('reports local cleanup error while keeping React auth state cleared when local fallback also fails', async () => {
+    const mockUser = { id: 'usr-so-fail', email: 'fail@example.com' };
+    mockGetSession.mockResolvedValue({
+      data: { session: { user: mockUser } },
+      error: null,
+    });
+    mockFrom.mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({
+          maybeSingle: vi.fn().mockResolvedValue({
+            data: { id: 'usr-so-fail', display_name: 'Fail User' },
+            error: null,
+          }),
+        }),
+      }),
+    });
+
+    mockSignOut
+      .mockResolvedValueOnce({ error: { message: 'Global error' } })
+      .mockResolvedValueOnce({ error: { message: 'Local cleanup failed' } });
+
+    render(
+      <AuthProvider>
+        <ConsumerTestComponent />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('profile').textContent).toBe('Fail User');
+    });
+
+    await act(async () => {
+      screen.getByRole('button', { name: /sign out/i }).click();
+    });
+
+    expect(mockSignOut).toHaveBeenCalledTimes(2);
+    expect(mockSignOut).toHaveBeenNthCalledWith(2, { scope: 'local' });
+    expect(screen.getByTestId('session').textContent).toBe('inactive');
+    expect(screen.getByTestId('user').textContent).toBe('none');
+    expect(screen.getByTestId('error').textContent).toContain('Local cleanup failed');
+  });
+
   it('updates state dynamically on onAuthStateChange events', async () => {
     mockGetSession.mockResolvedValue({
       data: { session: null },

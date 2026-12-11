@@ -32,9 +32,16 @@ import { LinkedAccounts } from '../LinkedAccounts';
 
 const mockGetUserIdentities = vi.fn();
 const mockLinkIdentity = vi.fn();
-const mockMarkPendingGoogleLink = vi.fn();
+const mockMarkPendingGoogleLink = vi.fn(() => 'link-attempt-1');
 const mockClearPendingGoogleLink = vi.fn();
+const mockClearPendingGoogleLinkIfIdle = vi.fn();
 const mockIsNativeAndroidPlatform = vi.fn(() => false);
+const mockIsApprovedPopupRelayOrigin = vi.fn(
+  (origin: string) =>
+    origin === 'https://bharde.ai.studio' ||
+    origin.startsWith('http://localhost') ||
+    origin.startsWith('http://127.0.0.1'),
+);
 const mockBrowserOpen = vi.fn();
 const mockBrowserRemove = vi.fn().mockResolvedValue(undefined);
 let registeredBrowserFinishedListener: (() => void) | null = null;
@@ -64,11 +71,13 @@ vi.mock('../../../lib/supabase', () => ({
 
 vi.mock('../../../hooks/useOAuthReturn', () => ({
   buildOAuthRedirectUrl: () =>
-    mockIsNativeAndroidPlatform() ? 'com.bharde.app://auth/callback' : 'http://localhost:5173',
+    mockIsNativeAndroidPlatform() ? 'com.bharde.app://auth/callback' : window.location.origin,
   isNativeAndroidPlatform: () => mockIsNativeAndroidPlatform(),
+  isApprovedPopupRelayOrigin: (origin: string) => mockIsApprovedPopupRelayOrigin(origin),
   OAUTH_LINK_UPDATED_EVENT: 'bharde:oauth-link-updated',
   markPendingGoogleLink: (...args: unknown[]) => mockMarkPendingGoogleLink(...args),
   clearPendingGoogleLink: (...args: unknown[]) => mockClearPendingGoogleLink(...args),
+  clearPendingGoogleLinkIfIdle: (...args: unknown[]) => mockClearPendingGoogleLinkIfIdle(...args),
 }));
 
 // ---- Helpers ----------------------------------------------------------------
@@ -195,7 +204,7 @@ describe('LinkedAccounts', () => {
       expect(mockMarkPendingGoogleLink).toHaveBeenCalledWith(TEST_USER_ID);
       expect(mockLinkIdentity).toHaveBeenCalledWith({
         provider: 'google',
-        options: { redirectTo: 'http://localhost:5173' },
+        options: { redirectTo: window.location.origin },
       });
     });
   });
@@ -341,6 +350,7 @@ describe('LinkedAccounts', () => {
       expect(screen.getByRole('button', { name: /add google account/i })).toBeEnabled();
     });
     expect(mockBrowserRemove).toHaveBeenCalledTimes(1);
+    expect(mockClearPendingGoogleLinkIfIdle).toHaveBeenCalledWith('link-attempt-1');
   });
 
   it('reloads linked identities when native link completion event is dispatched', async () => {
@@ -356,6 +366,99 @@ describe('LinkedAccounts', () => {
 
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: /add google account/i })).toBeNull();
+    });
+  });
+
+  describe('embedded iframe popup account linking', () => {
+    const originalTopDescriptor = Object.getOwnPropertyDescriptor(window, 'top');
+
+    afterEach(() => {
+      if (originalTopDescriptor) {
+        Object.defineProperty(window, 'top', originalTopDescriptor);
+      }
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    function simulateIframe() {
+      Object.defineProperty(window, 'top', {
+        configurable: true,
+        value: {},
+      });
+    }
+
+    it('completes popup account linking on approved origin and validates event.origin and event.source', async () => {
+      simulateIframe();
+      mockIdentities([phoneIdentity()]);
+      const oauthUrl = 'https://kofhqrljewzcplsmetdn.supabase.co/auth/v1/authorize?provider=google';
+      mockLinkIdentity.mockResolvedValue({
+        data: { url: oauthUrl },
+        error: null,
+      });
+      const mockPopup = { closed: false } as unknown as Window;
+      vi.spyOn(window, 'open').mockReturnValue(mockPopup);
+
+      renderLinkedAccounts();
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /add google account/i })).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /add google account/i }));
+
+      await waitFor(() => {
+        expect(mockLinkIdentity).toHaveBeenCalledWith({
+          provider: 'google',
+          options: {
+            redirectTo: window.location.origin,
+            skipBrowserRedirect: true,
+          },
+        });
+      });
+
+      // Mismatched origin must be ignored
+      const wrongOrigin = new MessageEvent('message', {
+        origin: 'https://evil.example',
+        data: { type: 'BHARDE_OAUTH_LINKED' },
+      });
+      Object.defineProperty(wrongOrigin, 'source', { value: mockPopup });
+      window.dispatchEvent(wrongOrigin);
+      expect(screen.queryByText(/google account linked successfully/i)).toBeNull();
+
+      // Valid message from popup succeeds
+      mockIdentities([phoneIdentity(), googleIdentity()]);
+      const validEvent = new MessageEvent('message', {
+        origin: window.location.origin,
+        data: { type: 'BHARDE_OAUTH_LINKED' },
+      });
+      Object.defineProperty(validEvent, 'source', { value: mockPopup });
+      window.dispatchEvent(validEvent);
+
+      await waitFor(() => {
+        expect(screen.getByRole('status')).toHaveTextContent('Google account linked successfully.');
+      });
+    });
+
+    it('rejects embedded popup account linking on unapproved preview origin without calling linkIdentity', async () => {
+      simulateIframe();
+      mockIdentities([phoneIdentity()]);
+      vi.stubGlobal('location', {
+        ...window.location,
+        origin: 'https://ais-pre-jlqyhltrgfnl3bt4kvanhz-1025854961148.asia-east1.run.app',
+      });
+      const openSpy = vi.spyOn(window, 'open');
+
+      renderLinkedAccounts();
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /add google account/i })).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /add google account/i }));
+
+      await waitFor(() => {
+        expect(screen.getByRole('status')).toHaveTextContent(/preview frame is disabled/i);
+      });
+      expect(mockLinkIdentity).not.toHaveBeenCalled();
+      expect(openSpy).not.toHaveBeenCalled();
     });
   });
 });

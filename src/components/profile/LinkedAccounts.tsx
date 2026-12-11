@@ -26,6 +26,8 @@ import { supabase } from '../../lib/supabase';
 import {
   buildOAuthRedirectUrl,
   clearPendingGoogleLink,
+  clearPendingGoogleLinkIfIdle,
+  isApprovedPopupRelayOrigin,
   isNativeAndroidPlatform,
   markPendingGoogleLink,
   OAUTH_LINK_UPDATED_EVENT,
@@ -89,6 +91,7 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
 
   // Prevent stale async updates after unmount
   const isMountedRef = useRef(true);
+  const activeLinkAttemptIdRef = useRef<string | null>(null);
   const popupCleanupRef = useRef<(() => void) | null>(null);
   const browserCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => {
@@ -186,9 +189,22 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
       }
     })();
 
+    if (
+      isEmbeddedIframe &&
+      (!isApprovedPopupRelayOrigin(window.location.origin) ||
+        new URL(redirectTo).origin !== window.location.origin)
+    ) {
+      setLinkMessage(
+        'Google account linking inside this preview frame is disabled for security. Open BHARDE in a full browser tab or at https://bharde.ai.studio to link your account.',
+      );
+      setLinkMessageType('error');
+      return;
+    }
+
     setIsLinking(true);
     setLinkMessage(null);
-    markPendingGoogleLink(userId);
+    const linkAttemptId = markPendingGoogleLink(userId);
+    activeLinkAttemptIdRef.current = linkAttemptId;
 
     try {
       if (isNativeAndroidPlatform()) {
@@ -198,7 +214,7 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
         });
 
         if (error || !data?.url) {
-          clearPendingGoogleLink();
+          clearPendingGoogleLink(linkAttemptId);
           if (!isMountedRef.current) return;
           if (error?.message?.toLowerCase().includes('identity_already_exists')) {
             setLinkMessage(
@@ -209,7 +225,9 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
             setLinkMessage('Could not start Google account linking. Please try again.');
           }
           setLinkMessageType('error');
-          setIsLinking(false);
+          if (activeLinkAttemptIdRef.current === linkAttemptId) {
+            setIsLinking(false);
+          }
           return;
         }
 
@@ -217,20 +235,24 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
         try {
           parsedUrl = new URL(data.url);
         } catch {
-          clearPendingGoogleLink();
+          clearPendingGoogleLink(linkAttemptId);
           if (!isMountedRef.current) return;
           setLinkMessage('Invalid OAuth redirect URL.');
           setLinkMessageType('error');
-          setIsLinking(false);
+          if (activeLinkAttemptIdRef.current === linkAttemptId) {
+            setIsLinking(false);
+          }
           return;
         }
 
         if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-          clearPendingGoogleLink();
+          clearPendingGoogleLink(linkAttemptId);
           if (!isMountedRef.current) return;
           setLinkMessage('Invalid OAuth redirect URL.');
           setLinkMessageType('error');
-          setIsLinking(false);
+          if (activeLinkAttemptIdRef.current === linkAttemptId) {
+            setIsLinking(false);
+          }
           return;
         }
 
@@ -256,7 +278,8 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
         try {
           finishedHandle = await Browser.addListener('browserFinished', () => {
             cleanupBrowser();
-            if (isMountedRef.current) {
+            clearPendingGoogleLinkIfIdle(linkAttemptId);
+            if (isMountedRef.current && activeLinkAttemptIdRef.current === linkAttemptId) {
               setIsLinking(false);
             }
           });
@@ -273,11 +296,13 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
           await Browser.open({ url: parsedUrl.toString() });
         } catch {
           cleanupBrowser();
-          clearPendingGoogleLink();
+          clearPendingGoogleLink(linkAttemptId);
           if (!isMountedRef.current) return;
           setLinkMessage('Could not start Google account linking. Please try again.');
           setLinkMessageType('error');
-          setIsLinking(false);
+          if (activeLinkAttemptIdRef.current === linkAttemptId) {
+            setIsLinking(false);
+          }
         }
         return;
       }
@@ -289,7 +314,7 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
         });
 
         if (error || !data?.url) {
-          clearPendingGoogleLink();
+          clearPendingGoogleLink(linkAttemptId);
           if (!isMountedRef.current) return;
           if (error?.message?.toLowerCase().includes('identity_already_exists')) {
             setLinkMessage(
@@ -306,7 +331,7 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
 
         const parsedUrl = new URL(data.url);
         if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-          clearPendingGoogleLink();
+          clearPendingGoogleLink(linkAttemptId);
           if (!isMountedRef.current) return;
           setLinkMessage('Invalid OAuth redirect URL.');
           setLinkMessageType('error');
@@ -316,7 +341,7 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
 
         const popup = window.open(data.url, 'bharde_google_link', 'width=520,height=660');
         if (!popup) {
-          clearPendingGoogleLink();
+          clearPendingGoogleLink(linkAttemptId);
           if (!isMountedRef.current) return;
           setLinkMessage(
             'Pop-up was blocked. Please allow pop-ups or open this app in a full browser tab to link Google.',
@@ -337,7 +362,7 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
           if (settled) return;
           settled = true;
           cleanup();
-          clearPendingGoogleLink();
+          clearPendingGoogleLink(linkAttemptId);
           if (!isMountedRef.current) return;
           if (linkedSuccess) {
             await loadIdentities();
@@ -393,7 +418,7 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
       // If linkIdentity returns an error synchronously (before redirect),
       // clear the pending marker and display a readable message.
       if (error) {
-        clearPendingGoogleLink();
+        clearPendingGoogleLink(linkAttemptId);
         if (!isMountedRef.current) return;
 
         // Detect already-linked conflict
@@ -413,7 +438,7 @@ export function LinkedAccounts({ userId }: LinkedAccountsProps) {
       // On success: browser will redirect to Google; component will unmount.
       // isLinking stays true intentionally to block duplicate clicks during redirect.
     } catch {
-      clearPendingGoogleLink();
+      clearPendingGoogleLink(linkAttemptId);
       if (!isMountedRef.current) return;
       setLinkMessage('Could not start Google account linking. Please try again.');
       setLinkMessageType('error');

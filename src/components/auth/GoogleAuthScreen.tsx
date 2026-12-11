@@ -19,6 +19,8 @@ import { supabase } from '../../lib/supabase';
 import {
   buildOAuthRedirectUrl,
   clearPendingGoogleSignIn,
+  clearPendingGoogleSignInIfIdle,
+  isApprovedPopupRelayOrigin,
   isNativeAndroidPlatform,
   markPendingGoogleSignIn,
 } from '../../hooks/useOAuthReturn';
@@ -117,6 +119,7 @@ export function GoogleAuthScreen() {
 
   // Prevents double-submission if button is clicked rapidly
   const googleSigningInRef = useRef(false);
+  const activeAttemptIdRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
   const popupCleanupRef = useRef<(() => void) | null>(null);
   const browserCleanupRef = useRef<(() => void) | null>(null);
@@ -174,14 +177,32 @@ export function GoogleAuthScreen() {
       let redirectTo: string;
       try {
         redirectTo = buildOAuthRedirectUrl();
-      } catch {
-        setSubmitError('Could not determine a valid return URL for Google sign-in.');
+      } catch (redirectError: unknown) {
+        const msg =
+          redirectError instanceof Error && redirectError.message.trim().length > 0
+            ? redirectError.message
+            : 'Could not determine a valid return URL for Google sign-in.';
+        setSubmitError(msg);
         setIsGoogleSigningIn(false);
         googleSigningInRef.current = false;
         return;
       }
 
-      markPendingGoogleSignIn();
+      if (
+        isEmbeddedIframe &&
+        (!isApprovedPopupRelayOrigin(window.location.origin) ||
+          new URL(redirectTo).origin !== window.location.origin)
+      ) {
+        setSubmitError(
+          'Google sign-in inside this preview frame is disabled for security. Open BHARDE in a full browser tab or at https://bharde.ai.studio to sign in.',
+        );
+        setIsGoogleSigningIn(false);
+        googleSigningInRef.current = false;
+        return;
+      }
+
+      const attemptId = markPendingGoogleSignIn();
+      activeAttemptIdRef.current = attemptId;
 
       if (isNativeAndroidPlatform()) {
         const { data, error } = await supabase.auth.signInWithOAuth({
@@ -193,14 +214,16 @@ export function GoogleAuthScreen() {
         });
 
         if (error || !data?.url) {
-          clearPendingGoogleSignIn();
-          if (isMountedRef.current) {
+          clearPendingGoogleSignIn(attemptId);
+          if (isMountedRef.current && activeAttemptIdRef.current === attemptId) {
             setSubmitError(
               error ? friendlyAuthError(error) : 'Could not start Google sign-in. Please try again.',
             );
             setIsGoogleSigningIn(false);
           }
-          googleSigningInRef.current = false;
+          if (activeAttemptIdRef.current === attemptId) {
+            googleSigningInRef.current = false;
+          }
           return;
         }
 
@@ -208,22 +231,26 @@ export function GoogleAuthScreen() {
         try {
           parsedUrl = new URL(data.url);
         } catch {
-          clearPendingGoogleSignIn();
-          if (isMountedRef.current) {
+          clearPendingGoogleSignIn(attemptId);
+          if (isMountedRef.current && activeAttemptIdRef.current === attemptId) {
             setSubmitError('Invalid OAuth redirect URL.');
             setIsGoogleSigningIn(false);
           }
-          googleSigningInRef.current = false;
+          if (activeAttemptIdRef.current === attemptId) {
+            googleSigningInRef.current = false;
+          }
           return;
         }
 
         if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-          clearPendingGoogleSignIn();
-          if (isMountedRef.current) {
+          clearPendingGoogleSignIn(attemptId);
+          if (isMountedRef.current && activeAttemptIdRef.current === attemptId) {
             setSubmitError('Invalid OAuth redirect URL.');
             setIsGoogleSigningIn(false);
           }
-          googleSigningInRef.current = false;
+          if (activeAttemptIdRef.current === attemptId) {
+            googleSigningInRef.current = false;
+          }
           return;
         }
 
@@ -249,9 +276,12 @@ export function GoogleAuthScreen() {
         try {
           finishedHandle = await Browser.addListener('browserFinished', () => {
             cleanupBrowser();
-            googleSigningInRef.current = false;
-            if (isMountedRef.current) {
-              setIsGoogleSigningIn(false);
+            clearPendingGoogleSignInIfIdle(attemptId);
+            if (activeAttemptIdRef.current === attemptId) {
+              googleSigningInRef.current = false;
+              if (isMountedRef.current) {
+                setIsGoogleSigningIn(false);
+              }
             }
           });
           if (disposed) {
@@ -267,12 +297,14 @@ export function GoogleAuthScreen() {
           await Browser.open({ url: parsedUrl.toString() });
         } catch {
           cleanupBrowser();
-          clearPendingGoogleSignIn();
-          if (isMountedRef.current) {
+          clearPendingGoogleSignIn(attemptId);
+          if (isMountedRef.current && activeAttemptIdRef.current === attemptId) {
             setSubmitError('Could not open browser for Google sign-in. Please try again.');
             setIsGoogleSigningIn(false);
           }
-          googleSigningInRef.current = false;
+          if (activeAttemptIdRef.current === attemptId) {
+            googleSigningInRef.current = false;
+          }
         }
         return;
       }
@@ -288,7 +320,7 @@ export function GoogleAuthScreen() {
         });
 
         if (error || !data?.url) {
-          clearPendingGoogleSignIn();
+          clearPendingGoogleSignIn(attemptId);
           setSubmitError(
             error ? friendlyAuthError(error) : 'Could not start Google sign-in. Please try again.',
           );
@@ -299,14 +331,12 @@ export function GoogleAuthScreen() {
 
         const parsedUrl = new URL(data.url);
         if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-          clearPendingGoogleSignIn();
+          clearPendingGoogleSignIn(attemptId);
           setSubmitError('Invalid OAuth redirect URL.');
           setIsGoogleSigningIn(false);
           googleSigningInRef.current = false;
           return;
         }
-
-
 
         const popup = window.open(
           data.url,
@@ -314,7 +344,7 @@ export function GoogleAuthScreen() {
           'width=520,height=660',
         );
         if (!popup) {
-          clearPendingGoogleSignIn();
+          clearPendingGoogleSignIn(attemptId);
           setSubmitError(
             'Pop-up was blocked. Please allow pop-ups or open this app in a full browser tab to sign in with Google.',
           );
@@ -334,7 +364,7 @@ export function GoogleAuthScreen() {
           if (settled) return;
           settled = true;
           cleanup();
-          clearPendingGoogleSignIn();
+          clearPendingGoogleSignIn(attemptId);
           if (errorMessage) {
             setSubmitError(errorMessage);
           }
@@ -358,7 +388,9 @@ export function GoogleAuthScreen() {
           if (
             payload.type === 'BHARDE_OAUTH_SESSION' &&
             typeof payload.access_token === 'string' &&
-            typeof payload.refresh_token === 'string'
+            payload.access_token.trim().length > 0 &&
+            typeof payload.refresh_token === 'string' &&
+            payload.refresh_token.trim().length > 0
           ) {
             try {
               const { error: sessionError } = await supabase.auth.setSession({
@@ -401,13 +433,13 @@ export function GoogleAuthScreen() {
       });
 
       if (error) {
-        clearPendingGoogleSignIn();
+        clearPendingGoogleSignIn(attemptId);
         setSubmitError(friendlyAuthError(error));
         setIsGoogleSigningIn(false);
         googleSigningInRef.current = false;
       }
     } catch {
-      clearPendingGoogleSignIn();
+      clearPendingGoogleSignIn(activeAttemptIdRef.current ?? undefined);
       setSubmitError('Network error. Please check your connection and try again.');
       setIsGoogleSigningIn(false);
       googleSigningInRef.current = false;
