@@ -12,14 +12,15 @@
 
 import { supabase } from './supabase';
 import type { Database } from '../types/database.types';
+import { validateUpiId } from '../utils/upi';
 import {
-  validateQrImageFile,
-  validateUpiId,
-  verifyQrImageMagicBytes,
-} from '../utils/upi';
+  isSafeQrImageUrl,
+  sanitizeAndValidateQrUpload,
+  type QrImageDecoderFn,
+} from '../utils/qrSecurity';
 
 export const UPI_QR_BUCKET = 'upi-qr-codes';
-const SIGNED_URL_TTL_SECONDS = 3600;
+export const SIGNED_URL_TTL_SECONDS = 300;
 const USER_PAYMENT_DETAILS_SELECT =
   'user_id, upi_id, upi_qr_path, created_at, updated_at' as const;
 const CO_MEMBER_PAYMENT_DETAILS_SELECT =
@@ -53,12 +54,23 @@ function mapRow(row: UserPaymentDetailsRow): UserPaymentDetails {
   };
 }
 
+function createUnpredictableUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID().toLowerCase();
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  throw new Error('Secure random generator is unavailable in this environment.');
+}
+
 function generateQrObjectPath(userId: string, extension: string): string {
-  const randomPart =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID().slice(0, 12)
-      : Math.random().toString(36).slice(2, 12);
-  return `${userId}/qr-${Date.now()}-${randomPart}.${extension}`;
+  return `${userId}/${createUnpredictableUuid()}.${extension}`;
 }
 
 /**
@@ -74,7 +86,7 @@ export async function getPaymentQrSignedUrl(
     const { data, error } = await supabase.storage
       .from(UPI_QR_BUCKET)
       .createSignedUrl(qrPath, SIGNED_URL_TTL_SECONDS);
-    if (error || !data?.signedUrl) {
+    if (error || !data?.signedUrl || !isSafeQrImageUrl(data.signedUrl)) {
       return null;
     }
     return data.signedUrl;
@@ -158,39 +170,31 @@ export async function saveMyUpiId(
 }
 
 /**
- * Validates and uploads a UPI QR code image to private storage and saves its path.
+ * Validates, sanitizes (re-encodes & strips metadata), verifies UPI QR content,
+ * and uploads a QR image to private storage under an unpredictable object name.
  * Never leaves orphaned files if database save fails.
  */
 export async function uploadMyUpiQr(
   userId: string,
   file: File,
   previousQrPath?: string | null,
+  customDecoder?: QrImageDecoderFn,
 ): Promise<{ details: UserPaymentDetails; signedUrl: string | null }> {
   if (!userId) {
     throw new Error('You must be signed in to upload a QR code.');
   }
 
-  const fileCheck = validateQrImageFile(file);
-  if (!fileCheck.valid) {
-    throw new Error(fileCheck.error);
-  }
-
-  const hasValidHeader = await verifyQrImageMagicBytes(file);
-  if (!hasValidHeader) {
-    throw new Error(
-      'Invalid image file. Please select a genuine PNG, JPG, or JPEG QR code image.',
-    );
-  }
+  const sanitized = await sanitizeAndValidateQrUpload(file, customDecoder);
 
   if (!supabase.storage) {
     throw new Error('Storage is unavailable right now. Please try again.');
   }
 
-  const newPath = generateQrObjectPath(userId, fileCheck.extension);
+  const newPath = generateQrObjectPath(userId, sanitized.extension);
   const { error: uploadError } = await supabase.storage
     .from(UPI_QR_BUCKET)
-    .upload(newPath, file, {
-      contentType: fileCheck.contentType,
+    .upload(newPath, sanitized.blob, {
+      contentType: sanitized.contentType,
       upsert: false,
     });
 

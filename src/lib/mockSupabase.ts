@@ -115,6 +115,74 @@ function loadState(): MockDbState {
   return initial;
 }
 
+function canAccessPaymentDetails(
+  state: MockDbState,
+  viewerUserId: string | null,
+  ownerUserId: string,
+): boolean {
+  if (!viewerUserId || !ownerUserId) {
+    return false;
+  }
+  if (viewerUserId === ownerUserId) {
+    return true;
+  }
+
+  const viewerActiveMemberships = state.group_members.filter(
+    (m) => m.user_id === viewerUserId && m.left_at === null,
+  );
+  if (viewerActiveMemberships.length === 0) {
+    return false;
+  }
+
+  for (const gmViewer of viewerActiveMemberships) {
+    const gmOwner = state.group_members.find(
+      (m) =>
+        m.group_id === gmViewer.group_id &&
+        m.user_id === ownerUserId &&
+        m.left_at === null,
+    );
+    if (!gmOwner) continue;
+
+    const hasOutstandingDirectDebt = state.rides.some((ride) => {
+      if (
+        ride.group_id !== gmViewer.group_id ||
+        ride.status !== 'ACTIVE' ||
+        ride.paid_by_member_id !== gmOwner.id
+      ) {
+        return false;
+      }
+      const share = state.ride_shares.find(
+        (rs) =>
+          rs.group_id === gmViewer.group_id &&
+          rs.ride_id === ride.id &&
+          rs.member_id === gmViewer.id,
+      );
+      if (!share || share.amount_paise <= 0) {
+        return false;
+      }
+      const reservedOrConfirmed = state.settlement_allocations
+        .filter(
+          (sa) =>
+            sa.group_id === gmViewer.group_id &&
+            sa.ride_id === ride.id &&
+            sa.debtor_member_id === gmViewer.id &&
+            sa.creditor_member_id === gmOwner.id &&
+            (sa.allocation_state === 'RESERVED' ||
+              sa.allocation_state === 'CONFIRMED'),
+        )
+        .reduce((sum, sa) => sum + sa.amount_paise, 0);
+
+      return share.amount_paise - reservedOrConfirmed > 0;
+    });
+
+    if (hasOutstandingDirectDebt) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function saveState(state: MockDbState): void {
   memoryFallbackState = state;
   try {
@@ -515,12 +583,6 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
             .map((m) => m.group_id)
         : [],
     );
-    const sharedCoMemberUserIds = new Set<string>(userId ? [userId] : []);
-    for (const m of state.group_members) {
-      if (m.left_at === null && activeGroupIds.has(m.group_id)) {
-        sharedCoMemberUserIds.add(m.user_id);
-      }
-    }
 
     if (
       this.table === 'group_messages' &&
@@ -781,7 +843,7 @@ class MockQueryBuilder<Row extends Record<string, unknown>> {
 
     let result = rows.filter((row) => {
       if (this.table === 'user_payment_details') {
-        return sharedCoMemberUserIds.has(String(row.user_id));
+        return canAccessPaymentDetails(state, userId, String(row.user_id));
       }
       if (this.table === 'profiles') {
         return userId !== null && String(row.id) === userId;
@@ -1943,13 +2005,29 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
   const storage = {
     from(bucket: string) {
       return {
-        async upload(path: string, file: Blob) {
+        async upload(path: string, file: Blob, options?: { contentType?: string }) {
           const state = loadState();
           if (!state.currentUserId || bucket !== 'upi-qr-codes') {
             return { data: null, error: { message: 'STORAGE_FORBIDDEN' } };
           }
-          if (!path.startsWith(`${state.currentUserId}/`)) {
+          if (
+            !path.startsWith(`${state.currentUserId}/`) ||
+            path.includes('..') ||
+            !/^[0-9a-f-]+\/[a-zA-Z0-9._-]+\.(png|jpg|jpeg)$/i.test(path)
+          ) {
             return { data: null, error: { message: 'STORAGE_FORBIDDEN' } };
+          }
+          if (!file || file.size <= 0 || file.size > 2097152) {
+            return { data: null, error: { message: 'PAYLOAD_TOO_LARGE' } };
+          }
+          const effectiveMime = (options?.contentType || file.type || '').trim().toLowerCase();
+          if (
+            effectiveMime &&
+            effectiveMime !== 'image/png' &&
+            effectiveMime !== 'image/jpeg' &&
+            effectiveMime !== 'image/jpg'
+          ) {
+            return { data: null, error: { message: 'INVALID_MIME_TYPE' } };
           }
           try {
             const bytes = new Uint8Array(await file.arrayBuffer());
@@ -1957,7 +2035,10 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
             for (const b of bytes) {
               binary += String.fromCharCode(b);
             }
-            const mime = file.type || 'image/png';
+            const mime =
+              effectiveMime === 'image/jpg'
+                ? 'image/jpeg'
+                : effectiveMime || 'image/png';
             const dataUrl = `data:${mime};base64,${btoa(binary)}`;
             state.upiQrDataUrls[path] = dataUrl;
             saveState(state);
@@ -1979,26 +2060,17 @@ export function createMockSupabaseClient(): SupabaseClient<Database> {
           saveState(state);
           return { data: [], error: null };
         },
-        async createSignedUrl(path: string) {
+        async createSignedUrl(path: string, expiresIn?: number) {
           const state = loadState();
           const userId = state.currentUserId;
           if (!userId || bucket !== 'upi-qr-codes') {
             return { data: null, error: { message: 'STORAGE_FORBIDDEN' } };
           }
+          if (expiresIn !== undefined && (expiresIn <= 0 || expiresIn > 3600)) {
+            return { data: null, error: { message: 'INVALID_EXPIRY' } };
+          }
           const ownerId = path.split('/')[0];
-          const activeGroupIds = new Set(
-            state.group_members
-              .filter((m) => m.user_id === userId && m.left_at === null)
-              .map((m) => m.group_id),
-          );
-          const canRead =
-            ownerId === userId ||
-            state.group_members.some(
-              (m) =>
-                m.user_id === ownerId &&
-                m.left_at === null &&
-                activeGroupIds.has(m.group_id),
-            );
+          const canRead = canAccessPaymentDetails(state, userId, ownerId);
           if (!canRead) {
             return { data: null, error: { message: 'STORAGE_FORBIDDEN' } };
           }

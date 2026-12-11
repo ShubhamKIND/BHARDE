@@ -727,4 +727,81 @@ describe('RecordPaymentModal — UPI-1 Native Android Async Launch & Fallback', 
     ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Pay ₹10 via UPI/i })).toBeEnabled();
   });
+
+  it('displays mandatory QR warning, renders strictly as non-link img with error fallback, and never auto-launches navigation or UPI', async () => {
+    const assignSpy = vi.fn();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...window.location, assign: assignSpy },
+    });
+
+    vi.spyOn(paymentService, 'fetchCoMemberPaymentDetails').mockResolvedValue({
+      'user-creditor-id': {
+        userId: 'user-creditor-id',
+        upiId: 'pushpa@okhdfcbank',
+        upiQrPath: 'user-creditor-id/f47ac10b-58cc-4372-a567-0e02b2c3d479.png',
+        qrSignedUrl: 'https://storage.supabase.co/qr-signed-url.png',
+      },
+    });
+
+    render(
+      <RecordPaymentModal
+        groupId="grp-1"
+        groupName="Metro Commuters"
+        debt={mockDebt}
+        members={mockMembers}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    const qrImage = await screen.findByAltText("Pushpa's UPI QR");
+    expect(qrImage.tagName).toBe('IMG');
+    expect(qrImage.closest('a')).toBeNull();
+    expect(qrImage).toHaveAttribute('referrerpolicy', 'no-referrer');
+
+    expect(
+      screen.getByText(
+        "Only scan this QR using your trusted UPI app. Verify the recipient's UPI ID and payment amount before paying. Never enter your UPI PIN outside your UPI app.",
+      ),
+    ).toBeInTheDocument();
+
+    expect(assignSpy).not.toHaveBeenCalled();
+    expect(mockCanOpenUrl).not.toHaveBeenCalled();
+    expect(mockOpenChooser).not.toHaveBeenCalled();
+
+    fireEvent.error(qrImage);
+    await waitFor(() => {
+      expect(
+        screen.getByText(/QR code preview could not be loaded/i),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it('blocks unsafe non-HTTPS QR URL schemes such as javascript: or SVG data URLs', async () => {
+    vi.spyOn(paymentService, 'fetchCoMemberPaymentDetails').mockResolvedValue({
+      'user-creditor-id': {
+        userId: 'user-creditor-id',
+        upiId: 'pushpa@okhdfcbank',
+        upiQrPath: 'user-creditor-id/qr.png',
+        qrSignedUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+      },
+    });
+
+    render(
+      <RecordPaymentModal
+        groupId="grp-1"
+        groupName="Metro Commuters"
+        debt={mockDebt}
+        members={mockMembers}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('pushpa@okhdfcbank')).toBeInTheDocument();
+    });
+    expect(screen.queryByAltText("Pushpa's UPI QR")).not.toBeInTheDocument();
+  });
 });

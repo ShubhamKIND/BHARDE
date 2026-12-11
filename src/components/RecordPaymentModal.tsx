@@ -8,6 +8,7 @@ import {
   type ReceiverPaymentDetails,
 } from '../lib/paymentDetailsService';
 import { buildUpiIntentUri, launchUpiIntentUri, UpiLaunchError } from '../utils/upi';
+import { isSafeQrImageUrl, QR_SAFETY_WARNING_TEXT } from '../utils/qrSecurity';
 import {
   savePendingUpiIntent,
   clearPendingUpiIntent,
@@ -106,6 +107,7 @@ export function RecordPaymentModal({
   const [receiverDetails, setReceiverDetails] = useState<ReceiverPaymentDetails | null>(null);
   const [isLoadingDetails, setIsLoadingDetails] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [qrImageLoadFailed, setQrImageLoadFailed] = useState(false);
 
   // Find creditor's userId from group members
   useEffect(() => {
@@ -113,6 +115,7 @@ export function RecordPaymentModal({
     async function loadReceiverInfo() {
       setIsLoadingDetails(true);
       setLoadError(null);
+      setQrImageLoadFailed(false);
       try {
         const creditorMember = members.find((m) => m.id === debt.creditorMemberId);
         const creditorUserId = creditorMember?.userId;
@@ -145,7 +148,8 @@ export function RecordPaymentModal({
   }, [debt.creditorMemberId, members]);
 
   const recipientUpiId = receiverDetails?.upiId?.trim() || null;
-  const recipientQrUrl = receiverDetails?.qrSignedUrl || null;
+  const rawRecipientQrUrl = receiverDetails?.qrSignedUrl || null;
+  const recipientQrUrl = isSafeQrImageUrl(rawRecipientQrUrl) ? rawRecipientQrUrl : null;
 
   const parsedPaise = parseInrToPaise(amountInput) ?? 0;
   const remainingEstimatePaise = Math.max(0, debt.availablePaise - parsedPaise);
@@ -495,15 +499,23 @@ export function RecordPaymentModal({
               <span className="block text-xs font-semibold tracking-wider text-[var(--text-secondary)] uppercase">
                 Recipient UPI QR Code
               </span>
-              <div className="flex justify-center">
-                <img
-                  src={recipientQrUrl}
-                  alt={`${debt.creditorDisplayName}'s UPI QR`}
-                  className="h-36 w-36 object-contain rounded border border-[var(--border-default)] bg-white p-1"
-                />
-              </div>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                Scan with any UPI app to pay directly.
+              {qrImageLoadFailed ? (
+                <p role="status" className="text-xs text-[var(--text-secondary)] py-4">
+                  QR code preview could not be loaded. Reopen this screen to refresh the image or use the UPI ID above.
+                </p>
+              ) : (
+                <div className="flex justify-center">
+                  <img
+                    src={recipientQrUrl}
+                    alt={`${debt.creditorDisplayName}'s UPI QR`}
+                    referrerPolicy="no-referrer"
+                    onError={() => setQrImageLoadFailed(true)}
+                    className="h-36 w-36 object-contain rounded border border-[var(--border-default)] bg-white p-1"
+                  />
+                </div>
+              )}
+              <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                {QR_SAFETY_WARNING_TEXT}
               </p>
             </div>
           )}

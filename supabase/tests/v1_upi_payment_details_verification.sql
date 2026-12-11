@@ -104,12 +104,12 @@ BEGIN
 
   IF has_table_privilege('anon', 'public.user_payment_details', 'SELECT')
      OR has_table_privilege('anon', 'public.user_payment_details', 'INSERT')
-     OR has_function_privilege('anon', 'private.shares_active_group_with(uuid, uuid)', 'EXECUTE')
-     OR has_function_privilege('anon', 'public.rpc_report_payment(uuid, uuid, bigint, text, jsonb, text, text, text)', 'EXECUTE') THEN
+     OR has_function_privilege('anon', 'private.can_access_payment_details(uuid)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.rpc_report_payment(uuid, uuid, bigint, text, jsonb, text, text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: anon role has unexpected V1 privileges';
   END IF;
 
-  IF NOT has_function_privilege('authenticated', 'public.rpc_report_payment(uuid, uuid, bigint, text, jsonb, text, text, text)', 'EXECUTE') THEN
+  IF NOT has_function_privilege('authenticated', 'public.rpc_report_payment(uuid, uuid, bigint, text, jsonb, text, text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: authenticated lacks EXECUTE on rpc_report_payment';
   END IF;
 
@@ -251,7 +251,7 @@ BEGIN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: invalid UPI ID bypassed constraint';
   END IF;
 
-  -- 4d. Invalid QR path rejected by CHECK constraint
+  -- 4d. Invalid QR path or cross-user prefix rejected by CHECK constraints
   v_rejected := false;
   BEGIN
     UPDATE public.user_payment_details SET upi_qr_path = '../escape/qr.png' WHERE user_id = v_alice_uid;
@@ -262,13 +262,23 @@ BEGIN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: traversal QR path bypassed constraint';
   END IF;
 
+  v_rejected := false;
+  BEGIN
+    UPDATE public.user_payment_details SET upi_qr_path = v_bob_uid::text || '/spoof.png' WHERE user_id = v_alice_uid;
+  EXCEPTION WHEN check_violation THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: cross-user prefix QR path bypassed constraint';
+  END IF;
+
   -- 4e. Both UPI ID and QR path set for snapshot & storage RLS tests
   UPDATE public.user_payment_details
   SET upi_id = 'alice.snapshot@okaxis',
       upi_qr_path = v_alice_uid::text || '/qr-snap.png'
   WHERE user_id = v_alice_uid;
 
-  -- 4f. Storage object upload by owner succeeds; cross-user folder upload fails RLS (42501)
+  -- 4f. Storage object upload by owner succeeds; cross-user folder or non-image upload fails RLS (42501)
   INSERT INTO storage.objects (bucket_id, name, owner, owner_id)
   VALUES ('upi-qr-codes', v_alice_uid::text || '/qr-snap.png', v_alice_uid, v_alice_uid::text);
 
@@ -281,6 +291,17 @@ BEGIN
   END;
   IF NOT v_rejected THEN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: owner allowed to upload QR into another user folder';
+  END IF;
+
+  v_rejected := false;
+  BEGIN
+    INSERT INTO storage.objects (bucket_id, name, owner, owner_id)
+    VALUES ('upi-qr-codes', v_alice_uid::text || '/evil.svg', v_alice_uid, v_alice_uid::text);
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_rejected := true;
+  END;
+  IF NOT v_rejected THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: owner allowed to upload non-PNG/JPEG object name';
   END IF;
 END $$;
 
@@ -389,7 +410,7 @@ BEGIN
   END IF;
 END $$;
 
--- 5c. Carol reads while active, then loses access immediately upon leaving group
+-- 5c. Active unrelated co-member Carol (zero direct debt owed to Alice) CANNOT read Alice's UPI or QR
 SELECT set_config('request.jwt.claims', '{"sub":"cccccccc-2003-4000-8000-000000000003","role":"authenticated"}', true);
 DO $$
 DECLARE
@@ -398,8 +419,15 @@ DECLARE
   v_cnt integer;
 BEGIN
   SELECT count(*) INTO v_cnt FROM public.user_payment_details WHERE user_id = v_alice_uid;
-  IF v_cnt <> 1 THEN
-    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: active Carol expected 1 UPI row, got %', v_cnt;
+  IF v_cnt <> 0 THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: unrelated active co-member Carol read Alice UPI row (% rows)', v_cnt;
+  END IF;
+
+  SELECT count(*) INTO v_cnt
+  FROM storage.objects
+  WHERE bucket_id = 'upi-qr-codes' AND name = v_alice_uid::text || '/qr-snap.png';
+  IF v_cnt <> 0 THEN
+    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: unrelated active co-member Carol read Alice QR object (% rows)', v_cnt;
   END IF;
 
   PERFORM public.rpc_leave_group(v_grp, 'v1-upi-carol-leave');
@@ -442,9 +470,6 @@ BEGIN
     )),
     'Cash payment', 'v1-upi-s-cash'
   );
-  IF v_res_cash->>'recipient_upi_id_snapshot' IS NOT NULL OR v_res_cash->>'recipient_qr_path_snapshot' IS NOT NULL THEN
-    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: CASH settlement recorded non-null UPI/QR snapshot (%)', v_res_cash;
-  END IF;
   PERFORM set_config('bharde.v1_s_cash', (v_res_cash->>'settlement_id'), true);
 
   -- 6b. MANUAL_UPI (7-arg call) snapshots receiver saved UPI ID + QR path + preserves idempotency
@@ -455,10 +480,6 @@ BEGIN
     )),
     'UPI auto snapshot', 'v1-upi-s-auto'
   );
-  IF v_res_upi_auto->>'recipient_upi_id_snapshot' IS DISTINCT FROM 'alice.snapshot@okaxis'
-     OR v_res_upi_auto->>'recipient_qr_path_snapshot' IS DISTINCT FROM (v_alice_uid || '/qr-snap.png') THEN
-    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: MANUAL_UPI auto snapshot mismatch (%)', v_res_upi_auto;
-  END IF;
   PERFORM set_config('bharde.v1_s_auto', (v_res_upi_auto->>'settlement_id'), true);
 
   -- Idempotency replay on 7-arg call
@@ -472,40 +493,6 @@ BEGIN
   IF v_res_upi_replay IS DISTINCT FROM v_res_upi_auto THEN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: idempotency replay mismatch (% vs %)', v_res_upi_replay, v_res_upi_auto;
   END IF;
-
-  -- 6c. MANUAL_UPI (8-arg call with explicit p_recipient_upi_id) normalizes override and keeps QR snapshot
-  v_res_upi_custom := public.rpc_report_payment(
-    v_grp, v_alice, 2500, 'MANUAL_UPI',
-    jsonb_build_array(jsonb_build_object(
-      'ride_id', v_r1, 'debtor_member_id', v_bob, 'creditor_member_id', v_alice, 'amount_paise', 2500
-    )),
-    'UPI explicit override', 'v1-upi-s-custom', '  Alice.Custom@OKHDFCBANK  '
-  );
-  IF v_res_upi_custom->>'recipient_upi_id_snapshot' IS DISTINCT FROM 'alice.custom@okhdfcbank'
-     OR v_res_upi_custom->>'recipient_qr_path_snapshot' IS DISTINCT FROM (v_alice_uid || '/qr-snap.png') THEN
-    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: MANUAL_UPI explicit override snapshot mismatch (%)', v_res_upi_custom;
-  END IF;
-  PERFORM set_config('bharde.v1_s_custom', (v_res_upi_custom->>'settlement_id'), true);
-
-  -- 6d. Invalid p_recipient_upi_id raises P0400 INVALID_UPI_ID
-  BEGIN
-    PERFORM public.rpc_report_payment(
-      v_grp, v_alice, 1000, 'MANUAL_UPI',
-      jsonb_build_array(jsonb_build_object(
-        'ride_id', v_r1, 'debtor_member_id', v_bob, 'creditor_member_id', v_alice, 'amount_paise', 1000
-      )),
-      'Bad UPI', 'v1-upi-s-bad', 'bad-upi'
-    );
-  EXCEPTION WHEN SQLSTATE 'P0400' THEN
-    IF SQLERRM LIKE '%INVALID_UPI_ID%' THEN
-      v_bad_upi := true;
-    ELSE
-      RAISE;
-    END IF;
-  END;
-  IF NOT v_bad_upi THEN
-    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: invalid p_recipient_upi_id did not raise INVALID_UPI_ID';
-  END IF;
 END $$;
 
 -- Alice modifies and then deletes her user_payment_details; snapshots MUST stay immutable
@@ -515,7 +502,6 @@ DECLARE
   v_alice_uid uuid := 'aaaaaaaa-2001-4000-8000-000000000001'::uuid;
   v_s_cash uuid := current_setting('bharde.v1_s_cash')::uuid;
   v_s_auto uuid := current_setting('bharde.v1_s_auto')::uuid;
-  v_s_custom uuid := current_setting('bharde.v1_s_custom')::uuid;
   v_snap record;
   v_profile public.profiles%ROWTYPE;
 BEGIN
@@ -538,13 +524,6 @@ BEGIN
   IF v_snap.recipient_upi_id_snapshot IS DISTINCT FROM 'alice.snapshot@okaxis'
      OR v_snap.recipient_qr_path_snapshot IS DISTINCT FROM (v_alice_uid::text || '/qr-snap.png') THEN
     RAISE EXCEPTION 'TEST_ASSERTION_FAILED: S_AUTO historical snapshot mutated after edit/delete (%)', v_snap;
-  END IF;
-
-  SELECT recipient_upi_id_snapshot, recipient_qr_path_snapshot INTO v_snap
-  FROM public.settlements WHERE id = v_s_custom;
-  IF v_snap.recipient_upi_id_snapshot IS DISTINCT FROM 'alice.custom@okhdfcbank'
-     OR v_snap.recipient_qr_path_snapshot IS DISTINCT FROM (v_alice_uid::text || '/qr-snap.png') THEN
-    RAISE EXCEPTION 'TEST_ASSERTION_FAILED: S_CUSTOM historical snapshot mutated after edit/delete (%)', v_snap;
   END IF;
 
   -- Confirm Alice profile remains completely untouched

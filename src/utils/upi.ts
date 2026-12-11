@@ -1,5 +1,6 @@
 import { AppLauncher } from '@capacitor/app-launcher';
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { inspectQrImageBinary, type QrBinaryFormat } from './qrBinary';
 
 /**
  * BHARDE V1 — UPI Validation, QR File Security & Intent URI Helpers
@@ -96,7 +97,7 @@ export function validateUpiId(raw: string): UpiIdValidationResult {
 }
 
 /**
- * Validates QR image file extension, MIME type, and file size before upload.
+ * Validates QR image file extension, MIME type, MIME-vs-extension match, and file size before upload.
  */
 export function validateQrImageFile(file: File): QrFileValidationResult {
   if (!file || file.size <= 0) {
@@ -133,6 +134,20 @@ export function validateQrImageFile(file: File): QrFileValidationResult {
     };
   }
 
+  if (mime === 'image/png' && extRaw !== 'png') {
+    return {
+      valid: false,
+      error: 'File MIME type (PNG) does not match its filename extension.',
+    };
+  }
+
+  if ((mime === 'image/jpeg' || mime === 'image/jpg') && extRaw === 'png') {
+    return {
+      valid: false,
+      error: 'File MIME type (JPEG) does not match its .png extension.',
+    };
+  }
+
   const contentType =
     mime && (ALLOWED_QR_MIME_TYPES as readonly string[]).includes(mime)
       ? mime === 'image/jpg'
@@ -150,32 +165,20 @@ export function validateQrImageFile(file: File): QrFileValidationResult {
 }
 
 /**
- * Verifies image magic bytes (PNG or JPEG) so spoofed non-image files are rejected.
+ * Verifies deep PNG/JPEG container structure, dimensions, APNG absence, and trailing-payload absence.
  */
-export async function verifyQrImageMagicBytes(file: Blob): Promise<boolean> {
+export async function verifyQrImageMagicBytes(
+  file: Blob,
+  expectedFormat?: QrBinaryFormat,
+): Promise<boolean> {
   try {
-    const slice = file.slice(0, 8);
     const buffer =
-      typeof slice.arrayBuffer === 'function'
-        ? await slice.arrayBuffer()
-        : await new Response(slice).arrayBuffer();
+      typeof file.arrayBuffer === 'function'
+        ? await file.arrayBuffer()
+        : await new Response(file).arrayBuffer();
     const bytes = new Uint8Array(buffer);
-    if (bytes.length < 3) return false;
-
-    const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-    if (isJpeg) return true;
-
-    const isPng =
-      bytes.length >= 8 &&
-      bytes[0] === 0x89 &&
-      bytes[1] === 0x50 &&
-      bytes[2] === 0x4e &&
-      bytes[3] === 0x47 &&
-      bytes[4] === 0x0d &&
-      bytes[5] === 0x0a &&
-      bytes[6] === 0x1a &&
-      bytes[7] === 0x0a;
-    return isPng;
+    const result = inspectQrImageBinary(bytes, expectedFormat);
+    return result.valid;
   } catch {
     return false;
   }

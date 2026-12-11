@@ -22,6 +22,7 @@ import {
   type UserPaymentDetails,
 } from '../../lib/paymentDetailsService';
 import { validateUpiId } from '../../utils/upi';
+import { isSafeQrImageUrl, QR_SAFETY_WARNING_TEXT } from '../../utils/qrSecurity';
 
 export interface PaymentDetailsSectionProps {
   readonly userId: string | null;
@@ -36,6 +37,7 @@ export function PaymentDetailsSection({ userId }: PaymentDetailsSectionProps) {
 
   const [upiError, setUpiError] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
+  const [qrLoadFailed, setQrLoadFailed] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [statusType, setStatusType] = useState<'success' | 'error'>('success');
   const [copiedUpi, setCopiedUpi] = useState(false);
@@ -77,7 +79,8 @@ export function PaymentDetailsSection({ userId }: PaymentDetailsSectionProps) {
       if (!isMountedRef.current || cancelledRef?.current) return;
       setDetails(loaded);
       setUpiInput(loaded?.upiId ?? '');
-      setQrSignedUrl(signed);
+      setQrLoadFailed(false);
+      setQrSignedUrl(signed && isSafeQrImageUrl(signed) ? signed : null);
     } catch (err: unknown) {
       if (!isMountedRef.current || cancelledRef?.current) return;
       setLoadError(
@@ -206,7 +209,8 @@ export function PaymentDetailsSection({ userId }: PaymentDetailsSectionProps) {
       );
       if (!isMountedRef.current) return;
       setDetails(nextDetails);
-      setQrSignedUrl(signedUrl);
+      setQrLoadFailed(false);
+      setQrSignedUrl(signedUrl && isSafeQrImageUrl(signedUrl) ? signedUrl : null);
       setStatusType('success');
       setStatusMessage(
         details?.upiQrPath ? 'UPI QR code replaced.' : 'UPI QR code uploaded.',
@@ -393,11 +397,13 @@ export function PaymentDetailsSection({ userId }: PaymentDetailsSectionProps) {
             </div>
 
             {hasSavedQr && (
-              <div className="rounded-[var(--radius-input)] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-4">
-                {qrSignedUrl ? (
+              <div className="space-y-2 rounded-[var(--radius-input)] border border-[var(--border-default)] bg-[var(--bg-subtle)] p-4">
+                {qrSignedUrl && isSafeQrImageUrl(qrSignedUrl) && !qrLoadFailed ? (
                   <img
                     src={qrSignedUrl}
                     alt="Your saved UPI QR code"
+                    referrerPolicy="no-referrer"
+                    onError={() => setQrLoadFailed(true)}
                     className="mx-auto max-h-56 w-auto rounded-[var(--radius-input)] border border-[var(--border-default)] bg-white object-contain p-2"
                   />
                 ) : (
@@ -405,6 +411,9 @@ export function PaymentDetailsSection({ userId }: PaymentDetailsSectionProps) {
                     QR code saved securely. Preview unavailable right now.
                   </p>
                 )}
+                <p className="text-center text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  {QR_SAFETY_WARNING_TEXT}
+                </p>
               </div>
             )}
 
